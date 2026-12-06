@@ -160,7 +160,10 @@ async def _dispatch(
 
     try:
         async with asyncio.timeout_at(deadline):
-            payload = await discovery_cache.get_or_load(key, load, max_age_seconds=max_age)
+            payload = await discovery_cache.get_or_load(
+                key, load, max_age_seconds=max_age,
+                cache_if=lambda data: provider.cache_empty_results or bool(data["results"]),
+            )
             results = provider.select(payload["results"], request)
     except Exception as exc:
         error = provider.classify_error(exc)

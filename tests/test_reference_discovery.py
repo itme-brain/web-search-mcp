@@ -152,7 +152,8 @@ async def test_perldoc_resolves_minor_release_from_its_version_menu(monkeypatch)
 
 async def test_mcp_javadoc_verifies_member_on_the_matching_release(monkeypatch):
     source = next(source for source in references.SOURCES if source.name == "Java")
-    monkeypatch.setattr(references, "SOURCES", (source,))
+    other = next(source for source in references.SOURCES if source.name == "React")
+    monkeypatch.setattr(references, "SOURCES", (source, other))
     monkeypatch.setattr(federation, "PROVIDERS", (references.ReferenceDocs(),))
     root = javadoc.ORIGIN + "/en/java/javase/21/docs/api/"
     page = root + "java.base/java/util/List.html"
@@ -168,6 +169,8 @@ async def test_mcp_javadoc_verifies_member_on_the_matching_release(monkeypatch):
         return upstream[url], "text/html", url
 
     monkeypatch.setattr(javadoc, "fetch", fetch)
+    unrelated_index = AsyncMock()
+    monkeypatch.setattr(references, "fetch", unrelated_index)
     scrape = AsyncMock()
     monkeypatch.setattr(search, "_scrape_cached", scrape)
     async with Client(server.mcp) as client:
@@ -177,3 +180,25 @@ async def test_mcp_javadoc_verifies_member_on_the_matching_release(monkeypatch):
     assert result["metadata"]["reference_version"] == "21"
     assert "List<E> of()" in result["passages"][0]["text"]
     scrape.assert_not_awaited()
+    unrelated_index.assert_not_awaited()
+
+
+async def test_empty_reference_attempt_can_recover_after_the_indexes_load(monkeypatch):
+    provider = references.ReferenceDocs()
+    hit = provider.result("https://react.dev/reference/react/useEffect", "useEffect")
+    mock_search = AsyncMock(side_effect=[[], [hit]])
+    monkeypatch.setattr(provider, "search", mock_search)
+    monkeypatch.setattr(federation, "PROVIDERS", (provider,))
+    args = {
+        "query": "useEffect", "intent": "technical_documentation", "language": "en", "time_range": None,
+        "include_domains": [], "exclude_domains": [], "source_types": None,
+        "candidate_budget": 5, "requested": 1, "max_age": None,
+    }
+
+    first, *_ = await federation.collect(**args)
+    second, *_ = await federation.collect(**args)
+    third, *_ = await federation.collect(**args)
+
+    assert first == []
+    assert second == third == [hit]
+    assert mock_search.await_count == 2

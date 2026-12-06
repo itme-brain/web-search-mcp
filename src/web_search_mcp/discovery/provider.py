@@ -97,6 +97,7 @@ class Provider:
     rate_limit_cooldown: float = 60
     max_results: int = 20
     max_concurrent_requests: int = 1
+    cache_empty_results: bool = True
 
     def __init__(self) -> None:
         self._active_requests = 0

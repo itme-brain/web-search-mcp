@@ -220,6 +220,7 @@ class ReferenceDocs(Provider):
     min_interval = 0
     max_results = 12
     max_concurrent_requests = 4
+    cache_empty_results = False
 
     def _sources(self, request):
         return [source for source in SOURCES if (
@@ -238,7 +239,7 @@ class ReferenceDocs(Provider):
         )
 
     def cache_key(self, request):
-        return (*super().cache_key(request), request.include_domains, request.exclude_domains)
+        return (*super().cache_key(request), "v2", request.include_domains, request.exclude_domains)
 
     def classify_error(self, error):
         if isinstance(error, SiteFetchError):
@@ -254,6 +255,9 @@ class ReferenceDocs(Provider):
             or (source.format == "javadoc" and any(re.match(r"[A-Z]|[\w.]+\.[A-Z]", term) for term in terms.values()))
             or source.format not in {"nixpkgs", "javadoc"}
         )]
+        named_sources = [source for source in sources if source.name in named]
+        if not request.include_domains and any(_requested_version(request.query, source) for source in named_sources):
+            sources = named_sources
 
         async def lookup(source):
             source_terms = [term for term in terms if term not in source.hints]
