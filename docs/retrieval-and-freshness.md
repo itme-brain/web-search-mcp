@@ -26,6 +26,27 @@ may contribute one request within the same discovery deadline. General queries
 have encyclopedia and entity coverage by default, with additional sources
 selected by topical cues. Known page URLs can be opened with `read`.
 
+## Programming references
+
+Symbol-shaped and documentation queries can look up published reference indexes
+alongside other providers. For example, `useEffect cleanup` can surface React's
+reference and `Array.flatMap` can find its MDN page. `site:` scopes the candidates
+to one domain. The built-in references use fixed upstream catalogs and expiring
+cache snapshots. Exact lookups enrich up to two matching references, while
+other providers can contribute snippets. Ordinary site discovery and Stack
+Overflow are still available.
+
+An explicit Python minor version, Rust release, JDK release, Nix minor version,
+or Perl release selects its published reference. Java resolves classes through
+Oracle's Javadoc indexes and verifies member anchors against the class page.
+Nix builtins use the Nix reference manual, `lib.*` uses the stable Nixpkgs manual,
+and Perl uses Perldoc's builtin and core module lists. These lookups use HTTPS
+and the shared cache. Unversioned lookups use the latest released documentation
+published by the project, or its current rolling reference when it uses one.
+Results show the published version when available and label an unconfirmed
+requested version explicitly. C and C++ symbol lookup uses cppreference, a
+community-maintained reference.
+
 ## Provider operations
 
 Every adapter declares its categories, native request filters, deadline,

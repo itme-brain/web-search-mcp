@@ -13,6 +13,7 @@ import re
 import time
 import uuid
 from collections import defaultdict
+from functools import partial
 
 from web_search_mcp.storage import cache as cache_module
 from web_search_mcp.common import (
@@ -38,7 +39,7 @@ from web_search_mcp.ranking import evidence
 from web_search_mcp.ranking import intent as intent_module
 from web_search_mcp.config import search as search_config
 from web_search_mcp.config import routing
-from web_search_mcp.discovery import federation, sites
+from web_search_mcp.discovery import federation, references, sites
 from web_search_mcp.discovery.federation import interleave as _interleave_result_groups
 from web_search_mcp.config import freshness as freshness_config
 from web_search_mcp.storage import semantic
@@ -62,6 +63,10 @@ log = logging.getLogger("web-search-mcp")
 
 
 _SITE_FILTER = re.compile(r"(?<!\S)site:([a-z0-9][a-z0-9.-]*\.[a-z0-9]+)(?!\S)", re.IGNORECASE)
+_SITE_PROVIDERS = {sites.SiteDirectory.name, references.ReferenceDocs.name}
+_fetch_reference_page = partial(sites.scrape_site_page, check_robots=False)
+
+
 def _site_filter(query: str, include_domains: list[str]) -> tuple[str, list[str]]:
     sites = _normalize_domains(_SITE_FILTER.findall(query), field_name="site")
     if not sites:
@@ -202,7 +207,7 @@ async def _rank_search_candidates(
         warnings.append(_warning("candidate_rerank_failed", RERANK_NAME, str(exc)))
         return results, True
     scores = {idx: score for idx, score in scored}
-    entries = [{"url": result.get("url", ""), "title": result.get("title", "")} for result in results]
+    entries = results
     ranked = sorted(
         range(len(results)),
         key=lambda idx: source_quality.entry_sort_score(
@@ -265,10 +270,16 @@ async def _scrape_search_entries(
     scrape_budget: int,
     freshness_policy: freshness_config.FreshnessPolicy,
     time_range: str | None = None,
+    *, reference_only: bool = False,
 ) -> tuple[list[dict], int, list[dict]]:
     """Fetch small batches, replacing rejected pages within a hard attempt cap."""
-    target = min(scrape_budget, len(results))
-    attempt_limit = min(len(results), MAX_SCRAPE, max(target * 2, target + 2))
+    eligible_indices = [
+        idx for idx, result in enumerate(results)
+        if (not reference_only or references.strong_match(result))
+        and (time_range or not result.get("reference_excerpt"))
+    ]
+    target = min(scrape_budget, len(eligible_indices))
+    attempt_limit = min(len(eligible_indices), MAX_SCRAPE, max(target * 2, target + 2))
     scraped: dict[int, dict] = {}
     failed_fetches: dict[str, int] = defaultdict(int)
     attempted_fetches: dict[str, int] = defaultdict(int)
@@ -279,16 +290,20 @@ async def _scrape_search_entries(
 
     async def scrape_candidate(result: dict) -> dict:
         async with asyncio.timeout_at(deadline):
-            if result.get("provider"):
+            provider = result.get("provider")
+            if provider:
                 try:
                     async with asyncio.timeout(1):
                         await asyncio.to_thread(_validate_urls, [result["url"]], maximum=1)
                 except (ValueError, TimeoutError):
                     return {"content": None, "metadata": {"diagnostic": "unsafe_or_unresolved_url"}}
-            if result.get("provider") == sites.SiteDirectory.name:
+            if provider in _SITE_PROVIDERS:
+                reference = provider == references.ReferenceDocs.name
+                policy = freshness_config.policy_for("day") if reference else freshness_policy
                 return await _scrape_cached(
                     result["url"], cache_module.page_cache,
-                    max_age_seconds=freshness_policy.page_max_age_seconds, fetch_page=sites.scrape_site_page,
+                    max_age_seconds=policy.page_max_age_seconds,
+                    fetch_page=_fetch_reference_page if reference else sites.scrape_site_page,
                 )
             return await _scrape_cached(
                 result["url"], cache_module.page_cache,
@@ -300,10 +315,11 @@ async def _scrape_search_entries(
         remaining = target - accepted
         batch_size = min(remaining, 2 if not scraped else remaining, attempt_limit - len(scraped))
         start = len(scraped)
+        indices = eligible_indices[start:start + batch_size]
         batch = await asyncio.gather(*[
-            scrape_candidate(result) for result in results[start:start + batch_size]
+            scrape_candidate(results[idx]) for idx in indices
         ], return_exceptions=True)
-        for idx, scrape in enumerate(batch, start=start):
+        for idx, scrape in zip(indices, batch):
             if isinstance(scrape, BaseException):
                 if isinstance(scrape, asyncio.CancelledError):
                     raise scrape
@@ -311,7 +327,7 @@ async def _scrape_search_entries(
                 scrape = {"content": None, "metadata": {"diagnostic": diagnostic}}
             scraped[idx] = scrape
             usable = bool(scrape.get("content"))
-            fetcher = "site" if results[idx].get("provider") == sites.SiteDirectory.name else "crawl4ai"
+            fetcher = "site" if results[idx].get("provider") in _SITE_PROVIDERS else "crawl4ai"
             attempted_fetches[fetcher] += 1
             failed_fetches[fetcher] += not usable
             if usable and time_range:
@@ -338,6 +354,8 @@ async def _scrape_search_entries(
         parsed_date = freshness_config.parse_source_date(publication_date)
         if parsed_date is not None:
             metadata["date"] = parsed_date.isoformat()
+        if version := result.get("reference_version"):
+            metadata["reference_version"] = version
         raw = content[:_MAX_CONTENT_CHARS] if content else None
         entries.append({
             "title": result.get("title", "Untitled"),
@@ -346,6 +364,7 @@ async def _scrape_search_entries(
             "full_content": content,
             "scraped": raw is not None,
             "metadata": metadata,
+            **({"reference_match": result["reference_match"]} if "reference_match" in result else {}),
             **({"provider": result["provider"]} if result.get("provider") else {}),
         })
     persisted = await asyncio.gather(*[
@@ -517,13 +536,14 @@ async def _rank_search_entries(
         filtered_idxs = []
         for eidx in ranked_entry_idxs:
             score = entry_best.get(eidx)
-            if score is not None and score < _MIN_RELEVANCE_SCORE:
+            if score is not None and score < _MIN_RELEVANCE_SCORE and not references.strong_match(entries[eidx]):
                 noise_count += 1
                 continue
             filtered_idxs.append(eidx)
         ranked_entry_idxs = filtered_idxs
         if noise_count:
             warnings.append(_warning("low_relevance_filtered", RERANK_NAME, f"{noise_count} result(s) dropped below relevance threshold"))
+    ranked_entry_idxs.sort(key=lambda idx: references.strong_match(entries[idx]), reverse=True)
     ranked_entry_idxs = source_quality.diversify_by_source_type(
         _diversify_ranked_entries(ranked_entry_idxs, entries), entries
     )[:num_results]
@@ -580,7 +600,7 @@ async def _build_structured_search_results(
 
 
 async def _persist_search_memory(
-    structured_results: list[dict], normalized_urls: list[str], entries: list[dict]
+    structured_results: list[dict], normalized_urls: list[str], entries: list[dict], *, index_semantic: bool = True,
 ) -> None:
     if not normalized_urls:
         return
@@ -598,7 +618,8 @@ async def _persist_search_memory(
                 "source_type": result.get("source_type"), "content": content,
                 "metadata": metadata, "updated_at": int(time.time()),
             }))
-            writes.append(semantic.index_page(result["url"], result["title"], content, metadata))
+            if index_semantic:
+                writes.append(semantic.index_page(result["url"], result["title"], content, metadata))
     await asyncio.gather(*writes)
 
 
@@ -680,6 +701,7 @@ async def search_impl(
     warnings.extend(search_warnings)
     degraded = degraded or search_degraded
     results = results[:candidate_budget]
+    exact_reference = any(map(references.strong_match, results))
 
     for engine, reason in _dedup_unresponsive_engines(unresponsive_engines):
         detail = f"{engine}: {reason}" if reason else engine
@@ -697,13 +719,15 @@ async def search_impl(
         degraded = degraded or candidate_rank_degraded
 
     scrape_started = time.monotonic()
+    reference_only = exact_reference and not time_range
     entries, to_scrape, scrape_warnings = await _scrape_search_entries(
-        results, scrape_budget, freshness_policy, time_range=time_range,
+        results, min(scrape_budget, 2) if reference_only else scrape_budget, freshness_policy,
+        time_range=time_range, reference_only=reference_only,
     )
     timings_ms["scrape"] = int((time.monotonic() - scrape_started) * 1000)
     warnings.extend(scrape_warnings)
 
-    if not news_search:
+    if not news_search and not exact_reference:
         semantic_started = time.monotonic()
         semantic_hits = await _merge_memory_entries(
             entries=entries, results=results, query=discovery_query,
@@ -803,7 +827,7 @@ async def search_impl(
     }
 
     # --- persist to shared cache ---
-    await _persist_search_memory(structured_results, new_urls, entries)
+    await _persist_search_memory(structured_results, new_urls, entries, index_semantic=not exact_reference)
 
     observability.observe_tool_response("search", response)
     log.info(

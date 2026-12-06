@@ -274,18 +274,21 @@ async def sphinx_matches(url: str, origin: str, policy: dict, terms: set[str]) -
         symbols: dict[str, list[int]] = {}
         objects = index.get("objects")
         if isinstance(objects, dict):
-            for entries in objects.values():
+            for namespace, entries in objects.items():
                 if not isinstance(entries, list):
                     continue
                 for entry in entries:
                     if isinstance(entry, list) and len(entry) == 5 and isinstance(entry[-1], str):
-                        symbols.setdefault(entry[-1].casefold(), []).append(entry[0])
+                        name = entry[-1].casefold()
+                        symbols.setdefault(name, []).append(entry[0])
+                        if namespace:
+                            symbols.setdefault(f"{namespace.casefold()}.{name}", []).append(entry[0])
         return {
             "documents": documents, "symbols": symbols,
             **{field: index[field] for field in ("terms", "titleterms") if isinstance(index.get(field), dict)},
         }
 
-    snapshot = await discovery_cache.get_or_load(f"site:sphinx:{url}", load)
+    snapshot = await discovery_cache.get_or_load(f"site:sphinx:v2:{url}", load)
     documents = snapshot["documents"]
     matches: dict[int, set[str]] = {}
     symbol_matches: dict[int, int] = {}
@@ -315,10 +318,10 @@ def page_label(url: str) -> str:
     return re.sub(r"[-_]+", " ", leaf).strip() or urlsplit(url).hostname or url
 
 
-async def scrape_site_page(url: str) -> dict:
-    """Fetch a sitemap result with the same access rules as discovery."""
+async def scrape_site_page(url: str, *, check_robots: bool = True) -> dict:
+    """Fetch a public site page with the bounded site transport."""
     origin = origin_of(url)
-    policy = await site_policy(origin)
+    policy = await site_policy(origin) if check_robots else {"rules": [], "delay": 0.2}
     if not allows(policy, url):
         return {"content": None, "metadata": {"diagnostic": "robots_disallowed"}}
     async with asyncio.timeout(SITE_TIMEOUT), httpx.AsyncClient(trust_env=False) as client:

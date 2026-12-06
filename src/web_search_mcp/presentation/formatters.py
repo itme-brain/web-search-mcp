@@ -181,6 +181,9 @@ def _format_search_results(response: dict) -> str:
         metadata = r.get("metadata") or {}
         if isinstance(metadata, dict) and metadata.get("date"):
             meta_parts.append(str(metadata["date"]))
+        if isinstance(metadata, dict) and metadata.get("reference_version"):
+            version = metadata["reference_version"]
+            meta_parts.append(f"docs v{version}" if version[0].isdigit() else version)
         if r.get("scraped") is False:
             meta_parts.append("snippet")
         else:

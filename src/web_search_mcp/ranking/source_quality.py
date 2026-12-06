@@ -10,7 +10,7 @@ _PRIMARY_DOMAINS = {
     "developer.mozilla.org", "docs.python.org", "go.dev", "doc.rust-lang.org",
     "nodejs.org", "react.dev", "docs.github.com", "kubernetes.io",
     "www.w3.org", "ietf.org", "www.rfc-editor.org", "docs.docker.com",
-    "docs.rs", "tokio.rs", "async.rs",
+    "docs.rs", "tokio.rs", "async.rs", "docs.oracle.com", "nix.dev", "nixos.org", "perldoc.perl.org",
 }
 
 _LOW_QUALITY_DOMAINS = {
@@ -175,6 +175,7 @@ def entry_sort_score(
         + content_quality_boost(entry)
         + intent_boost
         + query_entity_boost(query, entry)
+        + entry.get("reference_match", 0.0)
     )
 
 

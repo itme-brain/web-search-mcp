@@ -115,7 +115,7 @@ async def test_extract_preserves_rate_limit_details(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(monkeypatch):
+async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(monkeypatch, legacy_discovery):
     monkeypatch.setattr(search_tool, "_search", AsyncMock(return_value={
         "results": [{"url": "https://limited.example/article", "title": "Article",
                      "content": "Useful article snippet about Python asyncio semaphores."}],

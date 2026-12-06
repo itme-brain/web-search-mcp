@@ -34,6 +34,9 @@ class SearchRequest:
     source_types: tuple[str, ...] = ()
     cutoff: datetime | None = None
     engines: tuple[str, ...] = ()
+    include_domains: tuple[str, ...] = ()
+    exclude_domains: tuple[str, ...] = ()
+    intent: str = ""
 
 
 class ProviderError(Exception):
@@ -93,9 +96,10 @@ class Provider:
     min_interval: float = 1
     rate_limit_cooldown: float = 60
     max_results: int = 20
+    max_concurrent_requests: int = 1
 
     def __init__(self) -> None:
-        self._busy = False
+        self._active_requests = 0
         self._next_request = 0.0
         self._cooldown_until = 0.0
         self._failures = 0
@@ -164,10 +168,10 @@ class Provider:
         now = time.monotonic()
         if now < self._cooldown_until:
             raise ProviderError("cooldown", f"Provider cooling down after {self._last_error or 'upstream backoff'}")
-        if self._busy or now < self._next_request:
+        if self._active_requests >= self.max_concurrent_requests or now < self._next_request:
             raise ProviderError("local_rate_limit", "Provider request allowance in use")
 
-        self._busy = True
+        self._active_requests += 1
         try:
             async with asyncio.timeout(min(self.timeout, timeout)):
                 results = await self.search(client, request)
@@ -184,7 +188,7 @@ class Provider:
             self._failures = 0
             return {"results": results}
         finally:
-            self._busy = False
+            self._active_requests -= 1
             self._next_request = time.monotonic() + self.min_interval
 
     async def search(self, client: httpx.AsyncClient, request: SearchRequest) -> list[dict]:

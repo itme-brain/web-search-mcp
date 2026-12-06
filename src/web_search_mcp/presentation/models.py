@@ -53,6 +53,7 @@ class DocumentMetadataModel(StrictModel):
     description: str | None = None
     word_count: int | None = None
     language: str | None = None
+    reference_version: str | None = None
     canonical_url: str | None = None
     final_url: str | None = None
     source: str | None = None

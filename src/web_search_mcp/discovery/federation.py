@@ -16,7 +16,7 @@ from web_search_mcp.common import (
 )
 from web_search_mcp.config import freshness, routing
 from web_search_mcp.config.settings import settings
-from web_search_mcp.discovery import catalogs, publications
+from web_search_mcp.discovery import catalogs, publications, references
 from web_search_mcp.discovery.provider import Provider, ProviderError, SearchRequest, public_url
 from web_search_mcp.discovery.sites import SiteDirectory
 from web_search_mcp.ranking import source_quality
@@ -52,7 +52,7 @@ class SearXNG(Provider):
 
 def _configured_providers() -> tuple[Provider, ...]:
     providers: list[Provider] = [
-        catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
+        references.ReferenceDocs(), catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
         catalogs.PyPI(), catalogs.Npm(), catalogs.Crates(), catalogs.HuggingFace(),
         publications.Arxiv(), publications.PubMed(), publications.Crossref(),
         catalogs.WorldBank(),
@@ -127,11 +127,12 @@ def _routes(
             if re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z0-9-]+", host)
             and public_url(f"https://{host}/") and not _match_domain(host, exclude)
             and not any(
-                provider.domains and any(_match_domain(host, [domain]) for domain in provider.domains)
+                not isinstance(provider, references.ReferenceDocs)
+                and provider.domains and any(_match_domain(host, [domain]) for domain in provider.domains)
                 for provider in eligible
             )
         ]
-        preferred = scoped + preferred
+        preferred = [provider for provider in eligible if isinstance(provider, references.ReferenceDocs)] + scoped + preferred
 
     ordered = list(dict.fromkeys(preferred))
     if request.cutoff:
@@ -185,6 +186,7 @@ async def collect(
     request = SearchRequest(
         query=query, limit=min(20, max(requested, (candidate_budget + 2) // 3)),
         language=language, time_range=time_range, source_types=tuple(source_types or ()), cutoff=cutoff,
+        include_domains=tuple(include_domains), exclude_domains=tuple(exclude_domains), intent=intent,
     )
     ordered = _routes(request, categories, include=include_domains, exclude=exclude_domains)
     if headlines:
