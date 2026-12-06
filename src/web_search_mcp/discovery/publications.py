@@ -5,6 +5,7 @@ import hashlib
 import re
 from urllib.parse import quote, urljoin
 
+from web_search_mcp.config import routing
 from web_search_mcp.config.freshness import parse_source_date
 from web_search_mcp.config.settings import settings
 from web_search_mcp.discovery.provider import Provider, ProviderError, plain_text
@@ -170,6 +171,7 @@ class GDELT(Provider):
 class PublisherFeed(Provider):
     categories = ("news",)
     dated_results = True
+    supports_headlines = True
     max_results = 100
     min_interval = 60
 
@@ -209,16 +211,24 @@ class PublisherFeed(Provider):
         return results
 
     def select(self, results, request):
+        now = datetime.now(timezone.utc)
+        headlines = routing.headline_window(request.query) is not None
         terms = {term.casefold() for term in query_terms(request.query)}
         if not terms:
             terms = set(re.findall(r"[^\W_]+", request.query.casefold()))
+        if routing.is_news_query(request.query):
+            terms = routing.news_topic_terms(terms)
         scored = []
         for result in results:
             published = parse_source_date(result.get("publishedDate"))
-            if request.cutoff and published and published < request.cutoff:
+            if published and (published > now or (request.cutoff and published < request.cutoff)):
+                continue
+            if headlines:
+                if published:
+                    scored.append((published, result))
                 continue
             title_words = set(re.findall(r"[^\W_]+", result["title"].casefold()))
-            snippet_words = set(re.findall(r"[^\W_]+", plain_text(result["content"], 3200).casefold()))
+            snippet_words = set(re.findall(r"[^\W_]+", result["content"].casefold()))
             score = 2 * len(terms & title_words) + len(terms & snippet_words)
             if score:
                 scored.append((score, result))

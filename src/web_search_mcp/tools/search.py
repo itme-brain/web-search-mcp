@@ -628,13 +628,17 @@ async def search_impl(
     request_id = uuid.uuid4().hex
     num_results = _validate_positive_int("num_results", num_results, maximum=MAX_RESULTS)
     time_range = _normalize_time_range(time_range)
-    freshness_policy = freshness_config.policy_for(time_range)
     language = _coerce_optional_str(language)
     include_domains = _normalize_domains(include_domains, field_name="include_domains")
     exclude_domains = _normalize_domains(exclude_domains, field_name="exclude_domains")
     discovery_query, include_domains = _site_filter(query, include_domains)
+    search_backend = settings.search_mode
+    headline_window = routing.headline_window(discovery_query) if search_backend == "federated" else None
+    news_search = search_backend == "federated" and routing.is_news_query(discovery_query)
+    time_range = time_range or headline_window
+    freshness_policy = freshness_config.policy_for(time_range)
     source_types = source_quality.normalize_source_types(source_types)
-    scrape_budget = min(num_results, MAX_SCRAPE)
+    scrape_budget = 0 if headline_window else min(num_results, MAX_SCRAPE)
     if scrape_limit is not None:
         scrape_budget = min(scrape_budget, scrape_limit)
     max_passages = search_config.validate_optional_positive_int("max_passages", max_passages, maximum=8) or 2
@@ -653,7 +657,7 @@ async def search_impl(
     intent_profile = intent_module.classify(discovery_query, time_range=time_range)
     search_queries = [discovery_query]
     candidate_budget = search_config.candidate_budget(num_results)
-    search_backend = settings.search_mode
+    news_next_actions = ["Use read with a publisher or article URL for more news coverage."]
 
     search_started = time.monotonic()
     retrieval_steps: list[dict] = []
@@ -683,12 +687,14 @@ async def search_impl(
 
     timings_ms["search"] = int((time.monotonic() - search_started) * 1000)
 
-    candidate_rerank_started = time.monotonic()
-    results, candidate_rank_degraded = await _rank_search_candidates(
-        discovery_query, results, intent_profile, warnings,
-    )
-    timings_ms["candidate_rerank"] = int((time.monotonic() - candidate_rerank_started) * 1000)
-    degraded = degraded or candidate_rank_degraded
+    candidate_rank_degraded = False
+    if not headline_window:
+        candidate_rerank_started = time.monotonic()
+        results, candidate_rank_degraded = await _rank_search_candidates(
+            discovery_query, results, intent_profile, warnings,
+        )
+        timings_ms["candidate_rerank"] = int((time.monotonic() - candidate_rerank_started) * 1000)
+        degraded = degraded or candidate_rank_degraded
 
     scrape_started = time.monotonic()
     entries, to_scrape, scrape_warnings = await _scrape_search_entries(
@@ -697,14 +703,15 @@ async def search_impl(
     timings_ms["scrape"] = int((time.monotonic() - scrape_started) * 1000)
     warnings.extend(scrape_warnings)
 
-    semantic_started = time.monotonic()
-    semantic_hits = await _merge_memory_entries(
-        entries=entries, results=results, query=discovery_query,
-        max_passages=max_passages, source_types=source_types,
-        include_domains=include_domains, exclude_domains=exclude_domains,
-        freshness_policy=freshness_policy,
-    )
-    timings_ms["semantic"] = int((time.monotonic() - semantic_started) * 1000)
+    if not news_search:
+        semantic_started = time.monotonic()
+        semantic_hits = await _merge_memory_entries(
+            entries=entries, results=results, query=discovery_query,
+            max_passages=max_passages, source_types=source_types,
+            include_domains=include_domains, exclude_domains=exclude_domains,
+            freshness_policy=freshness_policy,
+        )
+        timings_ms["semantic"] = int((time.monotonic() - semantic_started) * 1000)
 
     if not entries:
         response = _empty_search_response(
@@ -717,6 +724,8 @@ async def search_impl(
             started=started, intent_name=intent_profile.name,
             search_backend=search_backend, retrieval_steps=retrieval_steps,
         )
+        if news_search:
+            response["meta"]["next_actions"] = news_next_actions
         observability.observe_tool_response("search", response)
         log.info("request_id=%s query=%r results=0 degraded=%s", request_id, query, degraded)
         return _validated_response(models.SearchResponseModel, response)
@@ -731,14 +740,18 @@ async def search_impl(
                 "An empty result set does not imply there are no recent sources on the web.",
             ))
 
-    rerank_started = time.monotonic()
-    ranked_entry_idxs, entry_chunks, chunk_count, rank_degraded, _ = await _rank_search_entries(
-        query=discovery_query, entries=entries, max_passages=max_passages,
-        max_chars_per_result=max_chars_per_result, num_results=num_results,
-        warnings=warnings, intent_profile=intent_profile,
-    )
-    timings_ms["rerank"] = int((time.monotonic() - rerank_started) * 1000)
-    degraded = degraded or rank_degraded
+    if headline_window:
+        ranked_entry_idxs = list(range(min(num_results, len(entries))))
+        entry_chunks, chunk_count, rank_degraded = {}, 0, False
+    else:
+        rerank_started = time.monotonic()
+        ranked_entry_idxs, entry_chunks, chunk_count, rank_degraded, _ = await _rank_search_entries(
+            query=discovery_query, entries=entries, max_passages=max_passages,
+            max_chars_per_result=max_chars_per_result, num_results=num_results,
+            warnings=warnings, intent_profile=intent_profile,
+        )
+        timings_ms["rerank"] = int((time.monotonic() - rerank_started) * 1000)
+        degraded = degraded or rank_degraded
 
     structured_results, new_urls = await _build_structured_search_results(
         ranked_entry_idxs=ranked_entry_idxs,
@@ -753,6 +766,8 @@ async def search_impl(
         degraded = True
 
     next_actions = evidence.next_actions(degraded, structured_results)
+    if (headline_window and next_actions) or (news_search and not structured_results):
+        next_actions = news_next_actions
 
     response = {
         "query": query,

@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from unittest.mock import AsyncMock
 
 import httpx
@@ -260,6 +261,95 @@ async def test_rss_reuses_feed_for_different_local_queries(monkeypatch):
     assert [item["url"] for item in solar] == ["https://publisher.example/solar"]
     assert [item["url"] for item in batteries] == ["https://publisher.example/batteries"]
     assert len(requests) == 1
+
+
+async def test_headline_mcp_search_uses_dated_feed_entries_from_all_five_publishers(monkeypatch):
+    now = datetime.now(timezone.utc)
+
+    def item(title, path, date=None):
+        pub_date = f"<pubDate>{format_datetime(date)}</pubDate>" if date else ""
+        return f"<item><title>{title}</title><link>/{path}</link>{pub_date}</item>"
+
+    items = [
+        item("Storm recovery", "storm", now - timedelta(hours=4)),
+        item("Transit disruption", "transit", now - timedelta(minutes=10)),
+        item("Out of window", "old", now - timedelta(days=2)),
+        item("Missing date", "undated"),
+        item("Future date", "future", now + timedelta(hours=1)),
+    ]
+    hosts = [f"publisher{i}.example" for i in range(5)]
+    fetched = []
+
+    def handler(request):
+        assert request.url.host in hosts
+        fetched.append(request.url.host)
+        return httpx.Response(200, text=f"<rss><channel>{''.join(items)}</channel></rss>")
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        federation.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    feeds = [publications.PublisherFeed(f"https://{host}/rss") for host in hosts]
+    monkeypatch.setattr(federation, "PROVIDERS", (catalogs.Wikipedia(), publications.GDELT(), *feeds))
+    scrape = AsyncMock(side_effect=AssertionError("Headlines should not fetch articles"))
+    rerank = AsyncMock(side_effect=AssertionError("Headlines should not use relevance ranking"))
+    monkeypatch.setattr(search, "_scrape_cached", scrape)
+    monkeypatch.setattr(search, "_rerank_scored", rerank)
+
+    async with Client(server.mcp) as client:
+        for args in ({"query": "latest news today", "time_range": "day"}, {"query": "top world news headlines"}):
+            data = (await client.call_tool("search", args)).structured_content
+            assert data["time_range"] == "day"
+            assert data["meta"]["scrape_top"] == 0
+            assert [r["domain"] for r in data["results"]] == hosts * 2
+            assert [r["title"] for r in data["results"]] == ["Transit disruption"] * 5 + ["Storm recovery"] * 5
+            assert all(r["latest_date"] for r in data["results"])
+
+        weekly = await client.call_tool("search", {
+            "query": "top world news headlines", "time_range": "week", "include_domains": [hosts[0]],
+        })
+        assert [r["title"] for r in weekly.structured_content["results"]] == [
+            "Transit disruption", "Storm recovery", "Out of window",
+        ]
+    assert set(fetched) == set(hosts) and len(fetched) == 5
+    scrape.assert_not_called()
+    rerank.assert_not_called()
+
+
+async def test_headlines_without_feeds_report_missing_configuration(monkeypatch):
+    encyclopedia = StubProvider("wikipedia", "en.wikipedia.org")
+    monkeypatch.setattr(federation, "PROVIDERS", (publications.GDELT(), encyclopedia))
+    async with Client(server.mcp) as client:
+        reply = await client.call_tool("search", {"query": "top world news headlines", "time_range": "day"})
+    data = reply.structured_content
+    assert not data["results"]
+    assert not data["meta"]["retrieval_steps"]
+    assert "SEARCH_RSS_FEEDS" in data["meta"]["warnings"][0]["detail"]
+    assert data["meta"]["next_actions"][0].startswith("Use read ")
+    assert encyclopedia.calls == 0
+
+
+def test_topic_news_routes_to_news_and_matches_feed_subject():
+    provider = publications.PublisherFeed("https://publisher.example/rss")
+    results = [
+        provider.result("https://publisher.example/solar", "Solar capacity doubles"),
+        provider.result("https://publisher.example/digest", "Breaking news digest"),
+    ]
+    assert provider.select(results, SearchRequest("breaking news about solar", 10)) == results[:1]
+    assert provider.select(results, SearchRequest("breaking news January 2026", 10)) == []
+    assert federation.routing.provider_categories("breaking news about solar", "current_events") == ("news",)
+
+
+async def test_topical_news_keeps_the_index_in_the_initial_provider_batch(monkeypatch):
+    index = publications.GDELT()
+    index.search = AsyncMock(return_value=[])
+    feeds = [publications.PublisherFeed(f"https://publisher{i}.example/rss") for i in range(5)]
+    for feed in feeds:
+        feed.search = AsyncMock(return_value=[])
+    monkeypatch.setattr(federation, "PROVIDERS", (*feeds, index))
+    _, steps, _, _ = await collect(query="latest news about solar")
+    assert steps[0]["provider"] == index.name
+    index.search.assert_awaited_once()
 
 
 async def test_pubmed_preserves_esearch_order_and_exact_publication_date():

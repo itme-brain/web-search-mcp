@@ -24,8 +24,47 @@ _INTENT_CATEGORIES: dict[str, Category] = {
     "current_events": "news",
 }
 
+_NEWS_TERMS = {"news", "headline", "headlines"}
+_NEWS_MODIFIERS = {"breaking", "current", "latest", "recent", "today", "todays"}
+_HEADLINE_WORDS = _NEWS_TERMS | _NEWS_MODIFIERS | {
+    "a", "find", "for", "get", "give", "global", "happening", "in", "international", "me",
+    "month", "of", "on", "search", "show", "stories", "the", "this", "top", "update",
+    "updates", "week", "whats", "world",
+}
+
+
+def _news_words(query: str) -> list[str]:
+    return re.findall(r"[^\W_]+(?:-[^\W_]+)*", query.casefold().replace("'", "").replace("’", ""))
+
+
+def headline_window(query: str) -> str | None:
+    """Recognize requests for a general news roundup and infer its window."""
+    words = set(_news_words(query))
+    if not words & _NEWS_TERMS or words - _HEADLINE_WORDS:
+        return None
+    if "month" in words:
+        return "month"
+    if "week" in words:
+        return "week"
+    return "day"
+
+
+def is_news_query(query: str) -> bool:
+    words = _news_words(query)
+    terms = set(words)
+    return bool(terms & _NEWS_TERMS) and (
+        bool(headline_window(query)) or bool(terms & _NEWS_MODIFIERS)
+        or any(first in _NEWS_TERMS and second in {"about", "on"} for first, second in zip(words, words[1:]))
+    )
+
+
+def news_topic_terms(terms: set[str]) -> set[str]:
+    return terms - _HEADLINE_WORDS - {"about"}
+
 
 def provider_categories(query: str, intent: str) -> tuple[Category, ...]:
+    if is_news_query(query):
+        return ("news",)
     terms = set(re.findall(r"[\w-]+", query.casefold()))
     categories = [category for category, keywords in _CATEGORY_TERMS.items() if keywords & terms]
     if intent_category := _INTENT_CATEGORIES.get(intent):

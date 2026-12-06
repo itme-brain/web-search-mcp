@@ -88,6 +88,7 @@ class Provider:
     source_types: tuple[str, ...] = ("web",)
     filters: tuple[str, ...] = ()
     dated_results: bool = False
+    supports_headlines: bool = False
     timeout: float = 3
     min_interval: float = 1
     rate_limit_cooldown: float = 60

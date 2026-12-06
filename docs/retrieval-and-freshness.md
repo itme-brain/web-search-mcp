@@ -65,6 +65,11 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 
 ## Fetching and freshness
 
+General headline queries use the first five configured feeds in parallel. The server orders each
+feed by publication time and interleaves results across feeds. It defaults to
+the last 24 hours unless the caller requests another window. The first page
+contains headlines and feed snippets. Article extraction runs through `read`.
+
 Search reranks titles, snippets, and URLs before fetching selected pages.
 It targets three evidence pages for an ordinary first page. Dated searches
 can fetch more pages to verify dates. Fetches are bounded by `MAX_SCRAPE` and

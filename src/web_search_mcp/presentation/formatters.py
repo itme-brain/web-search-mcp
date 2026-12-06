@@ -97,7 +97,8 @@ def _search_issue_line(warning: dict) -> str:
     if warning_type == "low_relevance_filtered":
         return f"filtered low-relevance results: {detail}"
     if warning_type == "search_failed":
-        return f"search backend failed: {detail}"
+        source = warning.get("source") or "backend"
+        return f"search failed via {source}: {detail}"
     if warning_type == "rerank_failed":
         return f"reranker failed: {detail}"
     if warning_type == "engine_unresponsive":

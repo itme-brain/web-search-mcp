@@ -135,7 +135,10 @@ discovery when the first group underfills.
 
 Set `SEARCH_CONTACT` to your technical contact email for upstream identification
 and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key. Supply
-up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS`.
+up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS` to
+enable general headline searches such as `latest news today`. Choose feeds
+published for your intended use. Headlines use the publisher's publication time
+and a rolling 24-hour window by default. Use `read` to open an article.
 [SEC fair access](https://www.sec.gov/about/developer-resources)
 [Data.gov API keys](https://resources.data.gov/catalog-api/)
 

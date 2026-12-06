@@ -114,6 +114,10 @@ def _routes(
     preferred = [
         provider for category in categories for provider in eligible if category in provider.categories
     ]
+    if categories == ("news",):
+        # Keep topical news indexes in the first batch even with several feeds configured.
+        return sorted(dict.fromkeys(preferred), key=lambda provider: provider.supports_headlines)
+
     if include or request.source_types:
         preferred.extend(provider for provider in eligible if provider.domains)
 
@@ -177,11 +181,14 @@ async def collect(
     clock = asyncio.get_running_loop().time
     deadline = clock() + settings.discovery_timeout
     categories = routing.provider_categories(query, intent)
+    headlines = routing.headline_window(query) is not None
     request = SearchRequest(
         query=query, limit=min(20, max(requested, (candidate_budget + 2) // 3)),
         language=language, time_range=time_range, source_types=tuple(source_types or ()), cutoff=cutoff,
     )
     ordered = _routes(request, categories, include=include_domains, exclude=exclude_domains)
+    if headlines:
+        ordered = [provider for provider in ordered if provider.supports_headlines]
     groups: list[list[dict]] = []
     steps: list[dict] = []
     warnings: list[dict] = []
@@ -207,12 +214,14 @@ async def collect(
                 if (date := freshness.parse_source_date(result.get("publishedDate"))) and cutoff <= date <= now
             ]
         return len(results) < requested or (
-            len(categories) > 1 and not include_domains and not source_types
+            (headlines or len(categories) > 1) and not include_domains and not source_types
             and len({_domain_from_url(result["url"]) for result in results}) < 2
         )
 
-    results = await run_batch(ordered[:3], request)
-    if underfilled(results) and ordered[3:5] and clock() < deadline:
+    # Roundups need a cross-section of publishers even when one feed can fill the page.
+    primary_count = 5 if headlines else 3
+    results = await run_batch(ordered[:primary_count], request)
+    if not headlines and underfilled(results) and ordered[3:5] and clock() < deadline:
         results = await run_batch(ordered[3:5], request)
 
     if settings.enable_searxng_fallback and underfilled(results) and clock() < deadline:
@@ -227,5 +236,8 @@ async def collect(
         results = await run_batch([FALLBACK], fallback_request)
 
     if not steps:
-        warnings.append(_warning("no_matching_provider", "federation", "No configured provider supports this scope"))
+        detail = "No configured provider supports this scope"
+        if headlines and not any(provider.supports_headlines for provider in PROVIDERS):
+            detail = "Headline discovery requires publisher feeds in SEARCH_RSS_FEEDS"
+        warnings.append(_warning("no_matching_provider", "federation", detail))
     return results[:candidate_budget], steps, warnings, bool(steps) and all(step["failed"] for step in steps)
