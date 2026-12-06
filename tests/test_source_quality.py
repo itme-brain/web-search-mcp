@@ -36,12 +36,3 @@ def test_entity_affinity_distinguishes_async_std_from_generic_async_crate():
     assert source_quality.query_entity_boost(query, async_std) > source_quality.query_entity_boost(
         query, async_native
     )
-
-
-def test_weak_sources_remain_results_but_are_ineligible_for_synthesis():
-    assert source_quality.synthesis_eligible({
-        "url": "https://www.linkedin.com/posts/tokio-vs-async-std",
-    }) is False
-    assert source_quality.synthesis_eligible({
-        "url": "https://github.com/tokio-rs/tokio",
-    }) is True

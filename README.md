@@ -1,15 +1,14 @@
 # web-search-mcp
 
-Self-hosted MCP web search for local and hosted LLM agents.
+Self-hosted MCP web retrieval for local and hosted LLM agents. Discovery queries free public sources directly.
 
 What it does:
 
 - web search with compact evidence and citations
 - stable document/chunk handles for targeted follow-up reads
 - full-page document extraction for known URLs
-- site mapping and small-tree crawling
+- bounded site outlines
 - intent-aware candidate reranking, freshness-safe caching, and optional semantic retrieval
-- optional LFM2.5 preprocessing for research planning and cited evidence compression
 - no paid search API required
 
 The server is designed for small tool-using models: few tools, sane defaults, transparent output, and minimal knobs exposed to the model.
@@ -40,6 +39,27 @@ http://localhost:8002/mcp
 
 ## Connect
 
+Use a URL reachable from the client backend. If the client runs in a container,
+use the MCP service's network address or a reverse proxy.
+
+### Open WebUI
+
+Add a connection under **Admin Settings → Integrations**. Select **MCP (Streamable
+HTTP)** and enter the server's `/mcp` URL. [Open WebUI integration guide](https://docs.openwebui.com/tutorials/integrations/mcp-notion/)
+
+### LibreChat
+
+Add a Streamable HTTP server in MCP Settings or in `librechat.yaml`. For a
+private network address, add its exact host and port under
+`mcpSettings.allowedAddresses`. [LibreChat MCP configuration](https://www.librechat.ai/docs/configuration/librechat_yaml/object_structure/mcp_servers)
+
+```yaml
+mcpServers:
+  web-search:
+    type: streamable-http
+    url: http://web-search-mcp:8000/mcp
+```
+
 ### Pi
 
 Add this to your Pi MCP server config:
@@ -59,20 +79,13 @@ Add this to your Pi MCP server config:
 
 | Tool | Use it for |
 |---|---|
-| `search` | Default first step. Find sources and compact evidence for a question. |
-| `extract` | Read one known URL as a full cleaned document. |
-| `map` | List URLs under one site/root without reading page content. |
-| `research` | Broader, slower, multi-source search for harder questions. |
-| `crawl` | Read a small site/docs subtree, optionally ranked for a query. |
-| `read_evidence` | Expand a stable document or chunk reference, optionally as a bounded chunk range. |
+| `search(query)` | Find up to ten sources, with short passages for the first three when available and snippets for the rest. |
+| `map(url)` | See up to 25 pages in a site tree built from navigation and sitemaps. |
+| `read(target)` | Open a URL or expand an evidence reference. |
 
-Rule of thumb:
-
-- use `search` first
-- use `read_evidence` to expand an already-retrieved passage/document without another web fetch
-- use `extract` when you already know the URL
-- use `research` for hard, comparative, or current questions
-- use `map` then `crawl` for docs/site exploration
+Search accepts optional date and domain filters. Reads return up to three
+chunks. Follow the continuation's document reference and `chunk_start` to
+read more.
 
 ## Config example
 
@@ -87,7 +100,6 @@ Core defaults:
 ```dotenv
 MCP_HOST_PORT=8002
 REQUEST_TIMEOUT=30
-MAX_RESULTS=20
 MAX_SCRAPE=10
 
 RERANK_BACKEND=flashrank
@@ -100,64 +112,62 @@ ENABLE_SEMANTIC_CACHE=1
 Notes:
 
 - Advanced config options are documented in `env.sample`
-- `research` and `crawl` support optional MCP background-task execution
 - FastMCP 4 is deliberately pinned to the `4.0.0b1` beta; the server negotiates
   both modern sessionless and legacy session-based MCP transports
 
-### Optional LFM2.5 preprocessing
+### Direct sources
 
-The preprocessing layer is fail-open and applies only to `research`. It can
-refine query intent/search variants and compress retrieved passages into
-validated cited statements. Deterministic extraction, retrieval, reranking, and
-the original evidence remain authoritative.
+`search` selects providers using the query and its filters. It broadens
+discovery when the first group underfills.
 
-The pinned artifact is
-[`LiquidAI/LFM2.5-2.6B-GGUF`](https://huggingface.co/LiquidAI/LFM2.5-2.6B-GGUF),
-file `LFM2.5-2.6B-Q8_0.gguf`. Serve it from an OpenAI-compatible llama.cpp
-endpoint, preferably with that filename as its model alias, then configure:
+| Query topic | Providers |
+|---|---|
+| General knowledge | Wikipedia and Wikidata |
+| Programming | GitHub repository and issue search, Stack Overflow via Stack Exchange |
+| Packages | PyPI exact package lookup, npm, crates.io |
+| AI and ML | Hugging Face model metadata, arXiv, Crossref, GitHub |
+| Science | arXiv, PubMed, Crossref |
+| News | GDELT and configured publisher RSS 2.0 or Atom feeds |
+| Economics | World Bank Microdata Library and indicator lookup, Data.gov with a free key |
+| Government | World Bank Microdata Library, Data.gov with a free key, SEC EDGAR with a contact email |
+| Finance | SEC EDGAR with a contact email |
+| Geography | Wikipedia, Wikidata, World Bank Microdata Library, Data.gov with a free key |
 
-```dotenv
-ENABLE_LFM_PREPROCESSING=1
-LFM_BASE_URL=http://your-llama-host:8000/v1
-LFM_MODEL=LFM2.5-2.6B-Q8_0.gguf
-LFM_HF_REPO=LiquidAI/LFM2.5-2.6B-GGUF
-LFM_HF_FILE=LFM2.5-2.6B-Q8_0.gguf
-```
+Set `SEARCH_CONTACT` to your technical contact email for upstream identification
+and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key. Supply
+up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS`.
+[SEC fair access](https://www.sec.gov/about/developer-resources)
+[Data.gov API keys](https://resources.data.gov/catalog-api/)
 
-Set `LFM_API_KEY` when the endpoint requires authentication. The API key is
-used only as a bearer token and is never included in health/result metadata.
-
-The stack also includes a profile-gated, CPU-only llama.cpp sidecar. It uses an
-upstream image pinned to build `b10326`, persists the 2.87 GB Q8 model in the
-`lfm-models` volume, exposes no host port, and explicitly sets both
-`--device none` and `--n-gpu-layers 0`. Start it with:
+The default stack runs MCP, Valkey, and Crawl4AI. Direct-source coverage depends
+on the source catalogs. For arbitrary websites you can opt into a local
+SearXNG fallback, which runs when the matching direct sources underfill:
 
 ```sh
-nix develop --command just up-lfm
-nix develop --command just lfm-health
+COMPOSE_PROFILES=searxng ENABLE_SEARXNG_FALLBACK=1 just up
 ```
 
-The defaults cap the sidecar at 8 CPUs and 6 GB RAM with one 8192-token slot.
-Tune `LFM_CPUS`, `LFM_MEMORY_LIMIT`, `LFM_THREADS`, and `LFM_CTX_SIZE` in `.env`
-for the production host. The first start downloads the model and can take
-several minutes. To keep using an existing external llama-server instead, run
-the normal stack and set `ENABLE_LFM_PREPROCESSING=1` plus its `LFM_BASE_URL`.
+Use `SEARCH_MODE=searxng` with the same Compose profile to retain legacy
+SearXNG routing during a deployment transition. Existing LFM environment
+settings can be removed. The MCP tools use the caller's query and return
+retrieved evidence for the caller to reason over.
+
+See [retrieval and freshness](docs/retrieval-and-freshness.md) for budgets,
+filter semantics, and provider health.
 
 ## Developer workflows
 
 ```sh
 nix develop --command just setup-python
 nix develop --command just test
-nix develop --command just up-lfm
 nix develop --command just smoke --url http://localhost:8002/mcp
 ```
 
 ### Production canary
 
 The `canary` Compose profile runs the candidate MCP on port `18002` beside the
-production service. It shares the existing SearXNG and Crawl4AI services, but
-uses Valkey databases 2 and 3 so retrieval caches, evidence, and background
-tasks remain isolated from production.
+production service. It shares Crawl4AI and any configured SearXNG fallback. It
+uses Valkey database 2 for isolated retrieval caches and evidence.
 
 ```sh
 nix develop --command just canary-up
@@ -174,7 +184,7 @@ AGENT_LLM_API_KEY=
 ```
 
 Then run `nix develop --command just canary-agent-smoke`. The bounded smoke
-offers only `search`, `research`, and `read_evidence`, executes requested MCP
+offers `search`, `map`, and `read`, executes requested MCP
 calls, and requires the model to return a final answer. It reports tool names
 and answer size, not model reasoning or retrieved content. Stop only the canary
 with `nix develop --command just canary-stop`.
@@ -183,7 +193,7 @@ with `nix develop --command just canary-stop`.
 
 ```
 Dockerfile                          MCP server image
-docker-compose.yml                  full stack (MCP + SearXNG + Crawl4AI)
+docker-compose.yml                  MCP + Crawl4AI + Valkey, optional SearXNG
 env.sample                          default environment variables
 flake.nix                           Nix devshell + deploy/teardown
 justfile                            task runner recipes
@@ -199,9 +209,9 @@ src/
     extraction/                     HTML/text/PDF extraction and provider adapters
     crawling/                       Crawl4AI client/config/result parsing
     ranking/                        intent, reranker lifecycle, evidence, source quality
-    preprocessing/                  optional LFM query planning/evidence digest
+    discovery/                      direct source adapters and federated routing
     presentation/                   Pydantic models and markdown formatters
-    tools/                          search, research, extract, map, crawl, evidence tools
+    tools/                          search, site mapping, and document/evidence retrieval
 searxng/config/
   settings.yml.template             engine allowlist, weights, safesearch
 tests/                              pytest suite

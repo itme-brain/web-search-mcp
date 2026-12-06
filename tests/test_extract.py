@@ -7,6 +7,9 @@ from web_search_mcp.storage import cache as cache_module
 from web_search_mcp.extraction.providers import wikimedia
 from tests.conftest import server_module
 
+
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
 PATCH_EXTRACT_URL_DOCUMENT = "web_search_mcp.extraction.documents._extract_url_document"
 
 
@@ -35,17 +38,15 @@ class _FakePdfReader:
 
 
 @pytest.mark.asyncio
-async def test_extract_url_validates_input():
-    with pytest.raises(ValueError, match="invalid URL"):
-        await server_module.extract.fn("")
-
-    with pytest.raises(ValueError, match="invalid URL"):
-        await server_module.extract.fn("notaurl")
+async def test_read_rejects_invalid_evidence_references():
+    for target in ("", "notaurl"):
+        with pytest.raises(ValueError, match="invalid evidence id"):
+            await server_module.read.fn(target)
 
 
 @pytest.mark.asyncio
 async def test_extract_impl_uses_full_document_core_mode():
-    """Public extract uses core full-document mode."""
+    """URL reads use core full-document mode."""
     extract_mock = AsyncMock(return_value={
         "status": "ok",
         "url": "https://example.com/page",
@@ -156,8 +157,8 @@ async def test_extract_urls_single_url_returns_markdown():
         "error": "local docx extraction is not supported yet",
     })
 
-    with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        payload = await server_module.extract.fn("https://example.com/file.docx")
+    with patch("web_search_mcp.extraction.documents.fetch_document", extract_mock):
+        payload = await server_module.read.fn("https://example.com/file.docx")
     payload_text = payload.content[0].text
 
     assert "https://example.com/file.docx" in payload_text
@@ -182,12 +183,12 @@ async def test_single_extract_markdown_omits_redundant_success_header():
         "cached": False,
     })
 
-    with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        payload = await server_module.extract.fn("https://example.com/page")
+    with patch("web_search_mcp.extraction.documents.fetch_document", extract_mock):
+        payload = await server_module.read.fn("https://example.com/page")
 
     payload_text = payload.content[0].text
     assert not payload_text.startswith("succeeded:")
-    assert "## [Example Page](https://example.com/page)" in payload_text
+    assert "[Example Page](https://example.com/page)" in payload_text
 
 
 @pytest.mark.asyncio
@@ -288,7 +289,7 @@ async def test_extract_url_document_prefers_wikimedia_api_before_type_detection(
 
 
 @pytest.mark.asyncio
-async def test_extract_wikimedia_document_uses_action_api():
+async def test_read_wikipedia_uses_action_api():
     class _FakeResponse:
         def raise_for_status(self):
             return None
@@ -322,9 +323,8 @@ async def test_extract_wikimedia_document_uses_action_api():
             return _FakeResponse()
 
     with patch("web_search_mcp.extraction.providers.wikimedia.httpx.AsyncClient", _FakeClient):
-        result = await wikimedia.extract_document(
-            "https://en.wikipedia.org/wiki/Artificial_intelligence",
-        )
+        response = await server_module.read.fn("https://en.wikipedia.org/wiki/Artificial_intelligence")
+        result = response.structured_content
 
     url, params, headers = _FakeClient.last_request
     assert url == "https://en.wikipedia.org/w/api.php"
@@ -465,8 +465,8 @@ async def test_extract_markdown_surfaces_chunk_range_summary():
     })
 
     with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        markdown = await server_module.extract.fn("https://example.com/long")
-    markdown_text = markdown.content[0].text
+        payload = await server_module.extract_impl(urls=["https://example.com/long"])
+    markdown_text = server_module._format_extract_results(payload)
 
     assert "document: chunks: 0..2 of 0..8 | mode: relevant | 8,000 of 24,000 chars" in markdown_text
     assert markdown_text.index("document: chunks: 0..2 of 0..8 | mode: relevant | 8,000 of 24,000 chars") < markdown_text.index("## [Long Page](https://example.com/long)")
@@ -487,8 +487,8 @@ async def test_extract_no_chunk_summary_when_chunks_absent():
     })
 
     with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        markdown = await server_module.extract.fn("https://example.com/short")
-    markdown_text = markdown.content[0].text
+        payload = await server_module.extract_impl(urls=["https://example.com/short"])
+    markdown_text = server_module._format_extract_results(payload)
 
     assert "chunks:" not in markdown_text
     assert "mode:" not in markdown_text
@@ -834,8 +834,8 @@ async def test_extract_markdown_uses_compact_chunk_ranges():
     })
 
     with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        markdown = await server_module.extract.fn("https://example.com/page")
-    markdown_text = markdown.content[0].text
+        payload = await server_module.extract_impl(urls=["https://example.com/page"])
+    markdown_text = server_module._format_extract_results(payload)
 
     assert "document: chunks: 3..5 of 0..8 | mode: selected | 8,000 of 12,000 chars" in markdown_text
 
@@ -858,8 +858,8 @@ async def test_extract_markdown_renders_non_consecutive_chunks_as_list():
     })
 
     with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        markdown = await server_module.extract.fn("https://example.com/page")
-    markdown_text = markdown.content[0].text
+        payload = await server_module.extract_impl(urls=["https://example.com/page"])
+    markdown_text = server_module._format_extract_results(payload)
 
     assert "chunks: 5, 30, 60 of 0..99" in markdown_text
     assert "5..60" not in markdown_text

@@ -1,7 +1,7 @@
 """Live smoke test: exercise each MCP tool against a running stack.
 
-Run after `nix run .#deploy` (or `just up`). Hits the real SearXNG +
-Crawl4AI so you can see exactly what markdown an LLM client will get.
+Run after `nix run .#deploy` (or `just up`). Exercises live discovery
+and Crawl4AI and prints the markdown an MCP client receives.
 
 Usage
 -----
@@ -28,12 +28,11 @@ SEPARATOR = "=" * 72
 
 TESTS = [
     {
-        "name": "search — docs-scoped with include_domains",
+        "name": "search — repository discovery with include_domains",
         "tool": "search",
         "args": {
-            "query": "python asyncio taskgroup",
-            "include_domains": ["docs.python.org"],
-            "num_results": 3,
+            "query": "model context protocol",
+            "include_domains": ["github.com"],
         },
     },
     {
@@ -42,14 +41,13 @@ TESTS = [
         "args": {
             "query": "site:github.com model context protocol",
             "time_range": "month",
-            "num_results": 3,
         },
     },
     {
-        "name": "extract — html page",
-        "tool": "extract",
+        "name": "read — html page",
+        "tool": "read",
         "args": {
-            "url": "https://docs.python.org/3/library/asyncio-task.html",
+            "target": "https://docs.python.org/3/library/asyncio-task.html",
         },
     },
     {
@@ -57,15 +55,6 @@ TESTS = [
         "tool": "map",
         "args": {
             "url": "https://docs.pydantic.dev/latest",
-            "max_urls": 5,
-        },
-    },
-    {
-        "name": "crawl — discover + extract",
-        "tool": "crawl",
-        "args": {
-            "url": "https://docs.pydantic.dev/latest",
-            "max_urls": 3,
         },
     },
 ]
@@ -73,14 +62,14 @@ TESTS = [
 
 FULL_EXTRAS = [
     {
-        "name": "extract — PDF with per-page rerank",
-        "tool": "extract",
+        "name": "read — PDF with per-page rerank",
+        "tool": "read",
         "args": {
-            "url": "https://arxiv.org/pdf/2310.06825.pdf",
+            "target": "https://arxiv.org/pdf/2310.06825.pdf",
         },
     },
     {
-        "name": "cache — cold vs warm extract latency",
+        "name": "cache — cold vs warm read latency",
         "tool": "__cache_warmup",
         "args": None,
     },
@@ -114,11 +103,7 @@ def _parse_header(markdown: str) -> list[str]:
 
 
 def _markdown_text(result) -> str:
-    """Pull the markdown payload off a CallToolResult.
-
-    `result.data` is a validated Pydantic model (output_schema path).
-    The markdown lives in the first content block.
-    """
+    """Return the Markdown in the first MCP content block."""
     blocks = getattr(result, "content", None) or []
     if not blocks:
         return ""
@@ -144,12 +129,7 @@ async def _run_tool(client: Client, name: str, tool: str, args: dict) -> None:
 
 
 async def _burst_search(client: Client) -> None:
-    """Fire 5 searches in quick succession and collect engine warnings.
-
-    Google tends to CAPTCHA under load — we expect engine_unresponsive
-    warnings to show up in at least some of the responses. If none do,
-    the system is either lightly loaded or your local IP is trusted.
-    """
+    """Run five consecutive searches and report provider, engine, and scrape warnings."""
     print(f"\n{SEPARATOR}\n[degraded-mode spike: 5 consecutive searches]\n{SEPARATOR}")
     queries = [
         "global markets today",
@@ -158,54 +138,31 @@ async def _burst_search(client: Client) -> None:
         "latest ai announcements",
         "current llm context window records",
     ]
-    engines_seen: set[str] = set()
-    scrape_failures = 0
-    for q in queries:
+    problems: dict[tuple[str, str], int] = {}
+    for query in queries:
         try:
-            result = await client.call_tool("search", {"query": q, "num_results": 3})
+            result = await client.call_tool("search", {"query": query})
         except Exception as exc:
-            print(f"  {q!r}: FAILED {exc}")
+            print(f"  {query!r}: FAILED {exc}")
             continue
-        output = _markdown_text(result)
-        warnings_line = next(
-            (line for line in _parse_header(output) if line.startswith("warnings:")),
-            None,
-        )
-        if warnings_line:
-            print(f"  {q!r}: {warnings_line}")
-            for chunk in warnings_line.split(":", 1)[1].split(";"):
-                chunk = chunk.strip()
-                if not chunk:
-                    continue
-                if _looks_like_engine_warning(chunk):
-                    engines_seen.add(chunk)
-                else:
-                    scrape_failures += 1
-        else:
-            print(f"  {q!r}: clean")
-    print()
-    if engines_seen:
-        print(f"unique engine warnings across burst: {sorted(engines_seen)}")
-    else:
-        print("no engine warnings surfaced — all upstreams responsive this run")
-    if scrape_failures:
-        print(f"non-engine warnings across burst (scrape/rerank): {scrape_failures}")
+        meta = (result.structured_content or {}).get("meta", {})
+        warnings = meta.get("warnings", [])
+        print(f"  {query!r}: {meta.get('num_results_returned', 0)} results, {len(warnings)} warnings")
+        for warning in warnings:
+            key = (warning["source"], warning["type"])
+            problems[key] = problems.get(key, 0) + 1
+    for (source, kind), count in sorted(problems.items()):
+        print(f"  {source} / {kind}: {count}")
 
 
 async def _cache_warmup(client: Client) -> None:
-    """Call extract twice on the same URL and compare latencies.
-
-    The second call must hit Valkey and skip Crawl4AI — a drop of 3×
-    or more is the signal that the shared cache is actually in play.
-    URL is deliberately outside the other smoke cases so the first
-    call is genuinely cold.
-    """
-    print(f"\n{SEPARATOR}\n[cache warmup: extract the same URL twice]\n{SEPARATOR}")
+    """Read a URL twice and report cache state and elapsed times."""
+    print(f"\n{SEPARATOR}\n[cache warmup: read the same URL twice]\n{SEPARATOR}")
     url = "https://docs.python.org/3/library/itertools.html"
 
     started = time.monotonic()
     try:
-        await client.call_tool("extract", {"url": url})
+        await client.call_tool("read", {"target": url})
     except Exception as exc:
         print(f"  cold call FAILED: {exc}")
         return
@@ -213,35 +170,29 @@ async def _cache_warmup(client: Client) -> None:
 
     started = time.monotonic()
     try:
-        result = await client.call_tool("extract", {"url": url})
+        result = await client.call_tool("read", {"target": url})
     except Exception as exc:
         print(f"  warm call FAILED: {exc}")
         return
     warm_ms = int((time.monotonic() - started) * 1000)
 
-    cached_flag = False
-    payload = (result.structured_content or {}).get("results") or []
-    if payload:
-        cached_flag = bool(payload[0].get("cached"))
+    cached_flag = bool((result.structured_content or {}).get("cached"))
 
     ratio = cold_ms / warm_ms if warm_ms else float("inf")
     print(f"  cold: {cold_ms} ms   warm: {warm_ms} ms   speedup: {ratio:.1f}x   cached={cached_flag}")
     if not cached_flag:
         print("  !! warm call did not report cached=true — Valkey may be bypassed")
-    elif ratio < 3:
-        print("  !! speedup < 3× — warm call is not reading from cache cleanly")
 
 
 async def _evidence_handle(client: Client) -> None:
-    """Search once, then expand a returned stable evidence handle."""
+    """Search once, then read a returned stable evidence handle."""
     print(f"\n{SEPARATOR}\n[evidence: expand stable resource handle]\n{SEPARATOR}")
     try:
         first = await client.call_tool(
             "search",
             {
-                "query": "python asyncio task group documentation",
-                "include_domains": ["docs.python.org"],
-                "num_results": 1,
+                "query": "Annapurna",
+                "include_domains": ["wikipedia.org"],
             },
         )
     except Exception as exc:
@@ -252,19 +203,16 @@ async def _evidence_handle(client: Client) -> None:
     if not payload:
         print("  !! no results from initial search")
         return
-    result = payload[0]
-    passages = result.get("passages") or []
-    reference = passages[0].get("resource_uri") if passages else None
-    reference = reference or result.get("resource_uri")
+    reference = next((item["resource_uri"] for item in payload if item.get("resource_uri")), None)
     if not reference:
         print("  !! search result did not include a stable evidence handle")
         return
 
     started = time.monotonic()
     try:
-        second = await client.call_tool("read_evidence", {"reference": reference})
+        second = await client.call_tool("read", {"target": reference})
     except Exception as exc:
-        print(f"  read_evidence call FAILED: {exc}")
+        print(f"  evidence read FAILED: {exc}")
         return
     elapsed_ms = int((time.monotonic() - started) * 1000)
 
@@ -272,16 +220,10 @@ async def _evidence_handle(client: Client) -> None:
     content = expanded.get("content") or ""
     print(f"  reference={reference}   latency: {elapsed_ms} ms   chars: {len(content)}")
 
-
-def _looks_like_engine_warning(chunk: str) -> bool:
-    """Engine warnings render as `<engine>: <reason>`; other warning types
-    (scrape_failed = 'N of M pages failed') have no colon, or a multi-word
-    prefix like 'page 2: ...'. Heuristic: first `:` must be preceded by a
-    single non-whitespace token that looks like an engine identifier."""
-    head, sep, _ = chunk.partition(":")
-    if not sep:
-        return False
-    return bool(head) and " " not in head
+    if (offset := expanded.get("next_chunk_start")) is not None:
+        continued = await client.call_tool("read", {"target": reference, "chunk_start": offset})
+        window = continued.structured_content or {}
+        print(f"  continued at chunk {window.get('chunk_start')} with {window.get('chunks_returned')} chunks")
 
 
 async def _main() -> None:

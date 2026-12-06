@@ -52,11 +52,6 @@ _PROFILES: dict[IntentName, IntentProfile] = {
 }
 
 
-def profile_for_name(name: str) -> IntentProfile | None:
-    """Resolve a validated intent name into its retrieval preferences."""
-    return _PROFILES.get(name)  # type: ignore[arg-type]
-
-
 def _classify_query(query: str) -> IntentProfile:
     """Classify a query using conservative, explainable lexical rules."""
     normalized = " ".join(query.lower().split())

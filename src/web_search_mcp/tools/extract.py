@@ -29,8 +29,8 @@ async def extract_impl(
     Binary document formats are classified here and handed off via
     structured metadata rather than parsed locally.
 
-    `chunk_ids` is an internal escape hatch for tests/debugging; public
-    MCP extract always reads the document body.
+    `chunk_ids` selects specific portions for internal callers. MCP URL reads
+    use full-document mode.
     """
     urls = _validate_urls(urls, maximum=_MAX_EXTRACT_URLS)
     request_id = uuid.uuid4().hex

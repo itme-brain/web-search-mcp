@@ -34,6 +34,7 @@ def _validate_id(value: str, *, kind: str) -> str:
 
 async def persist_document(
     *, url: str, title: str | None, content: str, metadata: dict | None = None,
+    chunks: list[str] | None = None,
 ) -> dict:
     """Persist a complete cleaned document and its stable chunks."""
     normalized_url = _normalize_url(url)
@@ -42,7 +43,7 @@ async def persist_document(
     retrieved_at = int(time.time())
     chunk_specs: list[dict] = []
     chunk_records = []
-    for index, text in enumerate(_chunk_text(content)):
+    for index, text in enumerate(chunks if chunks is not None else _chunk_text(content)):
         chunk_id = _digest(f"{document_id}\n{index}\n{_digest(text)}")
         spec = {"id": chunk_id, "index": index, "uri": chunk_uri(chunk_id)}
         chunk_specs.append(spec)

@@ -8,6 +8,9 @@ from web_search_mcp.storage import evidence
 from web_search_mcp.tools.evidence import read_evidence_impl
 
 
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
+
 @pytest.mark.asyncio
 async def test_document_and_chunk_ids_are_stable_for_identical_content():
     kwargs = {
@@ -75,7 +78,7 @@ async def test_document_expansion_can_return_bounded_chunks_with_continuation():
 
 
 @pytest.mark.asyncio
-async def test_document_expansion_remains_full_by_default():
+async def test_short_document_expansion_has_no_continuation():
     content = "First evidence block.\n\nSecond evidence block."
     manifest = await evidence.persist_document(
         url="https://example.com/full-article",
@@ -86,33 +89,35 @@ async def test_document_expansion_remains_full_by_default():
     response = await read_evidence_impl(manifest["uri"])
 
     assert response["content"] == content
-    assert response["chunk_start"] is None
+    assert response["chunk_start"] == 0
     assert response["chunks_returned"] == 2
     assert response["next_chunk_start"] is None
     assert response["truncated"] is False
 
 
 @pytest.mark.asyncio
-async def test_mcp_bounded_expansion_returns_chunk_resource_links():
+async def test_mcp_read_pages_document_references_and_resolves_passages():
+    blocks = [f"Evidence block {i}." for i in range(5)]
     manifest = await evidence.persist_document(
         url="https://example.com/bounded-resource",
         title="Bounded resource",
-        content="First evidence block.\n\nSecond evidence block.\n\nThird evidence block.",
+        content="\n\n".join(blocks),
     )
 
     async with Client(server_app) as client:
-        result = await client.call_tool_mcp(
-            "read_evidence",
-            {"reference": manifest["uri"], "max_chunks": 2},
-        )
+        first = await client.call_tool_mcp("read", {"target": manifest["uri"]})
+        continuation = first.structured_content["next_chunk_start"]
+        second = await client.call_tool_mcp("read", {"target": manifest["uri"], "chunk_start": continuation})
+        passage = await client.call_tool_mcp("read", {"target": manifest["chunks"][0]["id"]})
 
-    links = [
-        str(item.uri)
-        for item in result.content
-        if getattr(item, "type", None) == "resource_link"
-    ]
-    assert links == [item["uri"] for item in manifest["chunks"][:2]]
-    assert result.structured_content["next_chunk_start"] == 2
+    links = [str(item.uri) for item in first.content if item.type == "resource_link"]
+    assert links == [item["uri"] for item in manifest["chunks"][:3]]
+    assert first.structured_content["content"] == "\n\n".join(blocks[:3])
+    assert continuation == 3
+    assert "chunk_start=3" in first.content[0].text
+    assert second.structured_content["content"] == "\n\n".join(blocks[3:])
+    assert second.structured_content["next_chunk_start"] is None
+    assert passage.structured_content["content"] == blocks[0]
 
 
 @pytest.mark.asyncio
@@ -155,7 +160,7 @@ async def test_search_returns_document_and_chunk_resource_links():
         patch("web_search_mcp.tools.search._rerank_scored", AsyncMock(side_effect=rank_in_order)),
     ):
         async with Client(server_app) as client:
-            result = await client.call_tool_mcp("search", {"query": "page evidence", "num_results": 1})
+            result = await client.call_tool_mcp("search", {"query": "page evidence"})
 
     structured = result.structured_content["results"][0]
     assert structured["document_id"]

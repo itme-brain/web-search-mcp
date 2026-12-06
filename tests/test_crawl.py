@@ -58,7 +58,7 @@ def _extract_result(
 @pytest.mark.asyncio
 async def test_crawl_validates_max_urls():
     with pytest.raises(ValueError, match="max_urls must be <= "):
-        await server_module.crawl.fn("https://docs.example.com", max_urls=1000)
+        await server_module.crawl_impl("https://docs.example.com", max_urls=1000)
 
 
 @pytest.mark.asyncio
@@ -407,9 +407,9 @@ async def test_crawl_markdown_renders_tree_and_error_state():
         patch(PATCH_MAP_IMPL, AsyncMock(return_value=map_payload)),
         patch(PATCH_EXTRACT_IMPL, AsyncMock(return_value=extract_payload)),
     ):
-        markdown = await server_module.crawl.fn("https://docs.example.com", max_urls=5)
+        markdown = await server_module.crawl_impl("https://docs.example.com", max_urls=5)
 
-    text = markdown.content[0].text
+    text = server_module._format_crawl_results(markdown)
     assert "failed: 1" in text
     assert "[Root](https://docs.example.com)" in text
     assert "[Guide](https://docs.example.com/guide)" in text

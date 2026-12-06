@@ -1,0 +1,316 @@
+"""Regressions for provider isolation and the federated MCP search path."""
+
+import asyncio
+from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+from fastmcp import Client
+
+from web_search_mcp import server
+from web_search_mcp.discovery import catalogs, federation, publications
+from web_search_mcp.discovery.provider import Provider, ProviderError, SearchRequest
+from web_search_mcp.tools import search
+
+
+class StubProvider(Provider):
+    categories = ("general",)
+    filters = ("language", "time_range")
+    min_interval = 0
+
+    def __init__(self, name, domain, handler=None):
+        super().__init__()
+        self.name = name
+        self.domains = (domain,)
+        self.calls = 0
+        self.handler = handler
+
+    async def search(self, client, request):
+        self.calls += 1
+        if self.handler:
+            await self.handler(request)
+        return [
+            self.result(f"https://{self.domains[0]}/topic", f"{self.name} {request.query}", "Relevant excerpt")
+        ]
+
+
+async def collect(**overrides):
+    args = {
+        "query": "solar panels", "intent": "factual_lookup",
+        "language": "en", "time_range": None, "include_domains": [],
+        "exclude_domains": [], "source_types": None, "candidate_budget": 12,
+        "requested": 1, "max_age": None,
+    }
+    return await federation.collect(**(args | overrides))
+
+
+async def test_parallel_failure_keeps_healthy_results(monkeypatch):
+    running = asyncio.Event()
+
+    async def success(request):
+        async with asyncio.timeout(1):
+            await running.wait()
+
+    async def failure(request):
+        running.set()
+        raise ProviderError("unavailable", "Upstream failed")
+
+    one = StubProvider("healthy", "healthy.example", success)
+    two = StubProvider("unhealthy", "unhealthy.example", failure)
+    monkeypatch.setattr(federation, "PROVIDERS", (one, two))
+    results, steps, warnings, degraded = await collect()
+    assert [item["provider"] for item in results] == ["healthy"]
+    assert steps[1]["error"] == "unavailable"
+    assert warnings[0]["source"] == "unhealthy"
+    assert not degraded
+
+
+async def test_deadline_retains_results_from_faster_provider(monkeypatch):
+    async def hangs(request):
+        await asyncio.Event().wait()
+
+    one = StubProvider("healthy", "healthy.example")
+    two = StubProvider("slow", "slow.example", hangs)
+    two.timeout = 0.05
+    monkeypatch.setattr(federation, "PROVIDERS", (one, two))
+    results, steps, _, degraded = await collect()
+    assert [item["provider"] for item in results] == ["healthy"]
+    assert steps[1]["error"] == "timeout"
+    assert not degraded
+
+
+async def test_single_flight_survives_caller_cancellation(monkeypatch):
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def pending(request):
+        started.set()
+        await release.wait()
+
+    provider = StubProvider("single", "single.example", pending)
+    monkeypatch.setattr(federation, "PROVIDERS", (provider,))
+    first = asyncio.create_task(collect())
+    async with asyncio.timeout(1):
+        await started.wait()
+    second = asyncio.create_task(collect())
+    first.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await first
+    release.set()
+    assert (await second)[0][0]["provider"] == "single"
+    assert (await collect())[0][0]["provider"] == "single"
+    assert provider.calls == 1
+
+    await collect(language="fr")
+    await collect(time_range="week", max_age=60)
+    assert provider.calls == 3
+
+
+async def test_rate_limited_provider_skips_until_retry_after():
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(429, headers={"Retry-After": "120"})
+
+    source = catalogs.Wikipedia()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        with pytest.raises(ProviderError) as first:
+            await source.run(client, SearchRequest("Annapurna", 2), timeout=1)
+        with pytest.raises(ProviderError) as second:
+            await source.run(client, SearchRequest("K2", 2), timeout=1)
+    assert first.value.kind == "rate_limited"
+    assert second.value.kind == "cooldown"
+    assert 115 <= source.health()["retry_after_seconds"] <= 120
+    assert len(requests) == 1
+
+
+async def test_only_opt_in_underfilled_queries_use_searxng(monkeypatch):
+    direct = StubProvider("direct", "direct.example")
+    fallback = StubProvider("searxng", "fallback.example")
+    monkeypatch.setattr(federation, "PROVIDERS", (direct,))
+    monkeypatch.setattr(federation, "FALLBACK", fallback)
+    assert len((await collect(requested=2))[0]) == 1
+    assert fallback.calls == 0
+
+    monkeypatch.setattr(federation.settings, "enable_searxng_fallback", True)
+    assert len((await collect())[0]) == 1
+    assert fallback.calls == 0
+    assert [item["provider"] for item in (await collect(requested=2))[0]] == ["direct", "searxng"]
+    assert fallback.calls == 1
+
+
+async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monkeypatch):
+    direct = StubProvider("direct", "docs.example.org")
+    excluded = StubProvider("excluded", "other.example.org")
+    monkeypatch.setattr(federation, "PROVIDERS", (direct, excluded))
+    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
+    monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": "Solar evidence. " * 40}))
+    async with Client(server.mcp) as client:
+        response = await client.call_tool("search", {
+            "query": "solar panels site:docs.example.org",
+        })
+    data = response.structured_content
+    assert data["meta"]["search_backend"] == "federated"
+    assert data["meta"]["search_queries"] == ["solar panels"]
+    assert data["meta"]["num_results_requested"] == 10
+    result = data["results"][0]
+    assert result["provider"] == "direct"
+    assert result["resource_uri"].startswith("web-search://documents/")
+    assert excluded.calls == 0
+
+
+async def test_strict_dates_exclude_unknown_news_and_keep_dated_sources(monkeypatch):
+    class News(StubProvider):
+        categories = ("news",)
+
+        async def search(self, client, request):
+            now = datetime.now(timezone.utc)
+            return [
+                self.result("https://publisher.example/a", "Recent article", "Solar story", now.isoformat()),
+                self.result("https://publisher.example/b", "Undated article", "Solar story"),
+                self.result("https://publisher.example/c", "Past article", "Solar story", (now - timedelta(days=20)).isoformat()),
+            ]
+
+    monkeypatch.setattr(federation, "PROVIDERS", (News("news", "publisher.example"),))
+    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
+    monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": None}))
+    response = await search.search_impl("solar", time_range="week", num_results=1)
+    assert [result["title"] for result in response["results"]] == ["Recent article"]
+    assert response["meta"]["date_filter"]["excluded_undated"] == 1
+    assert response["meta"]["date_filter"]["excluded_outside_window"] == 1
+    assert response["meta"]["retrieval_steps"][0]["upstream_time_range"] == "week"
+
+
+async def test_readiness_uses_local_dependencies_without_live_provider_probes(monkeypatch):
+    probe = AsyncMock(return_value={"status": "ok"})
+    monkeypatch.setattr(server, "_probe_dependency", probe)
+    monkeypatch.setattr(server.cache, "ping", AsyncMock(return_value=True))
+    response = await server.ready(None)
+    assert response.status_code == 200
+    assert probe.await_count == 1
+    assert "crawl4ai" in probe.call_args.args[0]
+
+
+@pytest.mark.parametrize(("adapter", "data", "url"), [
+    (catalogs.Wikipedia, {"query": {"search": [{"title": "Mount Rainier", "snippet": "<b>Rainier</b>"}]}},
+     "https://en.wikipedia.org/wiki/Mount_Rainier"),
+    (catalogs.Wikidata, {"search": [{"id": "Q989205", "label": "Rainier", "description": "Mountain"}]},
+     "https://www.wikidata.org/wiki/Q989205"),
+    (catalogs.GitHub, {"items": [{"html_url": "https://github.com/pallets/flask", "full_name": "pallets/flask"}]},
+     "https://github.com/pallets/flask"),
+    (catalogs.StackExchange, {"items": [{"link": "https://stackoverflow.com/questions/42", "title": "Async I/O"}]},
+     "https://stackoverflow.com/questions/42"),
+    (catalogs.PyPI, {"info": {"name": "httpx", "version": "1.0", "project_url": "https://pypi.org/project/httpx/"}},
+     "https://pypi.org/project/httpx/"),
+    (catalogs.Npm, {"objects": [{"package": {"name": "@npm/types", "version": "1.0"}}]},
+     "https://www.npmjs.com/package/@npm/types"),
+    (catalogs.Crates, {"crates": [{"name": "tokio", "id": "tokio"}]},
+     "https://crates.io/crates/tokio"),
+    (catalogs.HuggingFace, [{"id": "HuggingFaceTB/SmolLM3-3B", "pipeline_tag": "text-generation"}],
+     "https://huggingface.co/HuggingFaceTB/SmolLM3-3B"),
+    (catalogs.WorldBank, {"result": {"rows": [{"title": "Survey", "url": "https://microdata.worldbank.org/catalog/1"}]}},
+     "https://microdata.worldbank.org/catalog/1"),
+    (catalogs.DataGov, {"results": [{"title": "Water quality", "slug": "water-quality"}]},
+     "https://catalog.data.gov/dataset/water-quality"),
+    (catalogs.EDGAR, {"hits": {"hits": [{
+        "_id": "0000320193-24-000123:aapl.htm",
+        "_source": {"ciks": ["0000320193"], "display_names": ["Apple Inc."], "form": "10-K", "file_date": "2024-10-30"},
+    }]}}, "https://www.sec.gov/Archives/edgar/data/320193/000032019324000123/aapl.htm"),
+    (publications.Crossref, {"message": {"items": [{"title": ["Title"], "DOI": "10.1111/test"}]}},
+     "https://doi.org/10.1111/test"),
+    (publications.GDELT, {"articles": [{"url": "https://publisher.example/story", "title": "News", "seendate": "20241110T060000Z"}]},
+     "https://publisher.example/story"),
+])
+async def test_json_adapter_normalizes_canonical_url(adapter, data, url):
+    provider = adapter()
+    transport = httpx.MockTransport(lambda _: httpx.Response(200, json=data))
+    async with httpx.AsyncClient(transport=transport) as client:
+        response = await provider.run(client, SearchRequest("httpx", 5), timeout=1)
+    result = response["results"][0]
+    assert result["url"] == url
+    assert result["provider"] == provider.name
+    assert result["title"]
+    assert result["content"]
+    if provider.name == "gdelt":
+        assert "publishedDate" not in result
+
+
+async def test_rss_reuses_feed_for_different_local_queries(monkeypatch):
+    xml = """<rss version="2.0"><channel>
+      <item><title>Solar panels</title><link>/solar</link><description>Solar update</description></item>
+      <item><title>Energy storage</title><link>/batteries</link><description>Battery update</description></item>
+      <item><title>Solar test</title><link>http://127.0.0.1/private</link></item>
+    </channel></rss>"""
+    requests = []
+    provider = publications.PublisherFeed("https://publisher.example/feed.xml")
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, text=xml)
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        federation.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setattr(federation, "PROVIDERS", (provider,))
+    solar = (await collect(intent="current_events", query="solar"))[0]
+    batteries = (await collect(intent="current_events", query="battery"))[0]
+    assert [item["url"] for item in solar] == ["https://publisher.example/solar"]
+    assert [item["url"] for item in batteries] == ["https://publisher.example/batteries"]
+    assert len(requests) == 1
+
+
+async def test_pubmed_preserves_esearch_order_and_exact_publication_date():
+    def handler(request):
+        if request.url.path.endswith("esearch.fcgi"):
+            return httpx.Response(200, json={"esearchresult": {"idlist": ["123", "456"]}})
+        assert request.url.params["id"] == "123,456"
+        return httpx.Response(200, json={
+            "result": {
+                "456": {"title": "Missing day", "pubdate": "2025 Feb"},
+                "123": {"title": "Published article", "pubdate": "2025 Feb 18"},
+            },
+        })
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        result = await publications.PubMed().run(client, SearchRequest("sleep", 2), timeout=1)
+    first, second = result["results"]
+    assert first["url"].endswith("/123/")
+    assert first["publishedDate"].startswith("2025-02-18")
+    assert "publishedDate" not in second
+
+
+async def test_arxiv_translates_date_range_and_returns_requested_pdf():
+    xml = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+      <id>http://arxiv.org/abs/2502.12345v3</id><title>Example paper</title>
+      <summary>Abstract</summary><published>2025-02-18T12:00:00Z</published>
+    </entry></feed>"""
+
+    def handler(request):
+        assert "submittedDate:[202502170000" in request.url.params["search_query"]
+        return httpx.Response(200, text=xml)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        response = await publications.Arxiv().run(client, SearchRequest(
+            query="language models", limit=2, time_range="year", source_types=("pdf",),
+            cutoff=datetime(2025, 2, 17, tzinfo=timezone.utc),
+        ), timeout=1)
+    assert response["results"][0]["url"] == "https://arxiv.org/pdf/2502.12345.pdf"
+
+
+async def test_outage_can_return_existing_semantic_evidence(monkeypatch):
+    async def unavailable(request):
+        raise ProviderError("unavailable", "Upstream failed")
+
+    provider = StubProvider("unavailable", "upstream.example", unavailable)
+    monkeypatch.setattr(federation, "PROVIDERS", (provider,))
+    monkeypatch.setattr(search.semantic, "search", AsyncMock(return_value=[
+        {"url": "https://stored.example/evidence", "title": "Solar panels", "text": "Stored relevant evidence"}
+    ]))
+    response = await search.search_impl("solar panels", num_results=1)
+    assert response["results"][0]["retrieval_source"] == "semantic_memory"
+    assert response["meta"]["semantic_hits"] == 1
+    assert response["meta"]["warnings"][0]["type"] == "search_failed"
+    assert not response["meta"]["degraded"]

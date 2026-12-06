@@ -165,32 +165,11 @@ async def _prepare_document_content(
     return display, [], chunks, shown_ids, "document", truncated
 
 
-async def _extract_url_document(
-    url: str,
-    cache: KVCache,
-    chunk_ids: list[int] | None = None,
-) -> dict:
-    # Normalized URL is the cache key so www./trailing-slash variants
-    # collapse. The stored entry keeps the caller's original URL for
-    # display (see cached_entry["url"] below).
+async def fetch_document(url: str, cache: KVCache) -> dict:
+    """Fetch or reuse the complete cleaned document before choosing a display window."""
     cached = await _page_get(url, cache)
     if cached is not None:
-        raw = cached.get("content") or ""
-        content, top_chunks, chunks, shown_chunk_ids, chunk_mode, truncated = await _prepare_document_content(
-            raw, chunk_ids=chunk_ids,
-        )
-        return {
-            **cached,
-            "content": content,
-            "top_chunks": top_chunks,
-            "chunks": chunks,
-            "shown_chunk_ids": shown_chunk_ids,
-            "total_chunks": len(chunks),
-            "chunk_mode": chunk_mode,
-            "truncated": truncated,
-            "cached": True,
-        }
-    key = _normalize_url(url)
+        return {**cached, "cached": True}
 
     file_type = "unknown"
     content_type = None
@@ -237,26 +216,28 @@ async def _extract_url_document(
         # that know their own length) rather than deriving from content.
         cached_entry["total_chars"] = total_chars
         await _page_set(url, cached_entry, cache)
-        content, top_chunks, chunks, shown_chunk_ids, chunk_mode, truncated = await _prepare_document_content(
-            raw, chunk_ids=chunk_ids,
-        )
-        extracted["content"] = content
         extracted["total_chars"] = total_chars
-        extracted["top_chunks"] = top_chunks
-        extracted["chunks"] = chunks
-        extracted["shown_chunk_ids"] = shown_chunk_ids
-        extracted["total_chunks"] = len(chunks)
-        extracted["chunk_mode"] = chunk_mode
-        extracted["truncated"] = truncated
-        extracted["cached"] = False
-        return extracted
 
     extracted.setdefault("total_chars", 0)
-    extracted["top_chunks"] = []
-    extracted["chunks"] = []
-    extracted["shown_chunk_ids"] = []
-    extracted["total_chunks"] = 0
-    extracted["chunk_mode"] = None
-    extracted["truncated"] = False
-    extracted["cached"] = False
-    return extracted
+    return {**extracted, "cached": False}
+
+
+async def _extract_url_document(
+    url: str,
+    cache: KVCache,
+    chunk_ids: list[int] | None = None,
+) -> dict:
+    document = await fetch_document(url, cache)
+    content, top_chunks, chunks, shown_ids, chunk_mode, truncated = await _prepare_document_content(
+        document.get("content") or "", chunk_ids=chunk_ids,
+    )
+    return {
+        **document,
+        "content": content,
+        "top_chunks": top_chunks,
+        "chunks": chunks,
+        "shown_chunk_ids": shown_ids,
+        "total_chunks": len(chunks),
+        "chunk_mode": chunk_mode if document["status"] == "ok" else None,
+        "truncated": truncated,
+    }

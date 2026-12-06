@@ -48,7 +48,7 @@ def test_status_can_be_recovered_from_crawler_error():
 def test_retry_after_http_date(monkeypatch):
     monkeypatch.setattr(operations.time, "time", lambda: 1000)
     date = format_datetime(datetime.fromtimestamp(1120, timezone.utc), usegmt=True)
-    assert operations._retry_after_seconds({"retry-after": date}) == 120
+    assert operations.retry_after_seconds({"retry-after": date}) == 120
 
 
 @pytest.mark.asyncio
@@ -126,7 +126,7 @@ async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(
                                       "retry_after_seconds": 120, "error": "HTTP 429"},
     }))
     async with Client(server_app) as client:
-        result = await client.call_tool_mcp("search", {"query": "Python asyncio semaphores", "num_results": 1})
+        result = await client.call_tool_mcp("search", {"query": "Python asyncio semaphores"})
     assert not result.is_error
     data = result.structured_content
     assert data["results"][0]["metadata"]["http_status"] == 429

@@ -1,114 +1,50 @@
 # Evaluation
 
-This directory gives the project a repeatable way to measure retrieval changes.
+The benchmark calls the public MCP `search` tool with the same arguments a
+client can send. It records the first page, request latency, response size,
+Markdown size, warnings, and any fallback use.
 
-## Files
+## Run
 
-- `queries.json`: benchmark query set
-- `run_eval.py`: executes the local search implementation and writes JSONL results
-- `score.py`: summarizes a saved run into simple metrics
-- `benchmark_rerankers.py`: runs the query set once per reranker backend/model and compares scores
-
-## Workflow
-
-Run the benchmark:
+Start the server and run the bundled cases.
 
 ```sh
 just eval
 ```
 
-That writes a JSONL file under `eval/runs/`.
-
-Score a run:
+For a paired run, point to two instances that share the same settings except
+for `ENABLE_SEARXNG_FALLBACK`. Use separate cache databases and the same
+egress network. The runner alternates which endpoint gets each query first.
 
 ```sh
+just eval --mcp-url http://localhost:8002/mcp --fallback-url http://localhost:18002/mcp --repeats 2
 just eval-score eval/runs/<timestamp>.jsonl
 ```
 
-Compare rerankers:
+Each run writes JSONL under `eval/runs/`. The scorer reports each variant and
+query separately. The first repetition includes cold queries if the caches
+start empty. Later repetitions show the effect of any entries still cached.
 
-```sh
-just eval-rerankers
-```
+## Metrics
 
-The default comparison runs:
+- End-to-end p50 and p95 latency, failed calls, empty pages, and fallback attempts.
+- Response and Markdown bytes.
+- Source usefulness in the first 3, 5, and 10 results. A query can specify
+  `expected_urls` for precise pages and `expected_domains` for broader coverage.
+  Without labels, the scorer counts results that carry retrieved page evidence.
+- Eligible dated results for freshness-sensitive cases.
 
-- `flashrank=flashrank:ms-marco-MiniLM-L-12-v2`
-- `minilm-l6=sentence-transformers:cross-encoder/ms-marco-MiniLM-L6-v2`
+These scores are proxies for source usefulness. Review the excerpts for cases
+where exact answerability matters.
 
-The current compose default is `sentence-transformers:cross-encoder/ms-marco-MiniLM-L4-v2`.
-It matched MiniLM-L6/L12 usefulness on the bundled eval set while reducing
-CPU rerank latency in local benchmarks.
-Each benchmarked reranker is loaded in its own subprocess. Normal deploys
-download/load only the single backend/model selected by `RERANK_BACKEND`
-and `RERANK_MODEL`.
+## Reranker comparisons
 
-Pass explicit specs to compare other English rerankers:
+`just eval-rerankers` starts each configured backend in a fresh Python process
+and calls the same public tool over the in-process MCP transport. The local
+retrieval services must be reachable from that process.
 
 ```sh
 just eval-rerankers \
   --spec flashrank=flashrank:ms-marco-MiniLM-L-12-v2 \
-  --spec minilm-l12=sentence-transformers:cross-encoder/ms-marco-MiniLM-L12-v2
+  --spec minilm-l12=sentence-transformers:cross-encoder/ms-marco-MiniLM-L-12-v2
 ```
-
-Each spec runs in a fresh Python process because the configured reranker is loaded at import time. Results are written under `eval/runs/rerankers/<timestamp>/`.
-
-## What it measures today
-
-- total latency from the MCP response metadata
-- number of returned results
-- number of scraped results
-- degraded responses
-- top-domain concentration in the top 3 and top 5
-- expected-domain hits in the top 3 and top 5
-- simple top-3 and top-5 usefulness scores against query judgments
-- how often usefulness targets are met
-
-## Judgment fields
-
-Each query entry in `queries.json` can include:
-
-- `expected_domains`: domains you would consider strong evidence of a good result set
-- `freshness_sensitive`: marks queries where recency matters
-- `top3_usefulness_target`: desired top-3 usefulness score
-- `top5_usefulness_target`: desired top-5 usefulness score
-
-Current usefulness scoring is intentionally simple:
-
-- `0`: weak result set
-- `1`: partially useful
-- `2`: clearly useful
-
-If `expected_domains` are present, usefulness is based on how many of those domains appear near the top.
-If they are absent, usefulness falls back to whether the result set contains scraped content in the top results.
-
-This is still a lightweight proxy, but it is enough to compare retrieval changes.
-
-## What this gives you
-
-This first pass is not a full semantic relevance benchmark. It gives a baseline for:
-
-- duplicate pressure
-- source diversity
-- scrape coverage
-- latency regressions
-- expected-source coverage
-- rough usefulness target tracking
-- reranker latency/quality tradeoffs when run through `just eval-rerankers`
-
-## How to extend it
-
-Add optional manual labels to `queries.json` or to a separate judgments file later:
-
-- expected domains
-- freshness-sensitive queries
-- relevant result count
-- top-3 usefulness
-
-The next upgrade would be per-query human judgments over actual runs, for example:
-
-- which top-3 results were truly relevant
-- whether freshness was acceptable
-- whether excerpts were useful enough to answer the query
-
-Once that exists, `score.py` can grow from a proxy benchmark into a real retrieval benchmark.

@@ -13,6 +13,9 @@ from web_search_mcp.presentation.formatters import _format_extract_results, _for
 from web_search_mcp.storage import cache, pages
 from web_search_mcp.tools import search, crawl, extract
 
+
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
 BODY = "Useful documentation about Python asyncio TaskGroup exceptions and handling child tasks. " * 20
 BLOCK = "# Sorry, you have been blocked\nYou are unable to access example.com. Cloudflare Ray ID: abc123. Performance & security by Cloudflare."
 

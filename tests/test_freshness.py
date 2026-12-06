@@ -8,6 +8,9 @@ from web_search_mcp.storage.pages import _scrape_cached
 from web_search_mcp.tools.search import search_impl
 
 
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
+
 def _rank_in_order(_query, documents):
     return [(idx, 1.0 - idx / 100) for idx in range(len(documents))]
 

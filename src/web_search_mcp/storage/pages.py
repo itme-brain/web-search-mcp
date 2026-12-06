@@ -1,5 +1,6 @@
 """Unified page cache envelopes and scrape-cache admission."""
 
+from collections.abc import Awaitable, Callable
 import logging
 import re
 import time
@@ -61,7 +62,10 @@ def _is_login_wall(content: str | None) -> bool:
     return len(_LOGIN_WALL_RE.findall(content)) >= _LOGIN_WALL_MIN_HITS
 
 
-async def _scrape_cached(url: str, cache: KVCache, *, max_age_seconds: int | None = None) -> dict:
+async def _scrape_cached(
+    url: str, cache: KVCache, *, max_age_seconds: int | None = None,
+    fetch_page: Callable[[str], Awaitable[dict]] | None = None,
+) -> dict:
     """Scrape with shared page cache. Returns the full envelope.
 
     The envelope is the same shape a fresh extract would cache, so the
@@ -90,7 +94,7 @@ async def _scrape_cached(url: str, cache: KVCache, *, max_age_seconds: int | Non
             return existing
         log.info("page cache stale url=%s max_age_seconds=%s", url, max_age_seconds)
         await cache.delete(key)
-    result = await _scrape(url)
+    result = await (fetch_page or _scrape)(url)
     content = result.get("content")
     metadata = result.get("metadata") or {}
     # Length/auth/CAPTCHA/paywall gates — only applied at speculative

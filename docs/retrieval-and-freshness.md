@@ -1,84 +1,87 @@
-# Retrieval and freshness
+# Federated retrieval and freshness
 
-Search retrieves a candidate pool larger than the requested result count. A
-cheap title/snippet/URL rerank orders that pool before the bounded scrape budget
-is spent. The second rerank operates on cleaned document chunks and returns only
-the highest-value passages.
+`search` routes the supplied query to direct providers using lexical cues, filters,
+and the existing intent classifier. For example, a
+`site:github.com` query can select GitHub even when its text has no programming
+keywords. Domain filters also run against the returned URLs. Use `site:domain` in the
+query or pass `include_domains` and `exclude_domains`.
 
-The lexical intent classifier selects source preferences for technical docs,
-current events, academic research, products, factual lookups, comparisons, and
-general research. Optional LFM planning may choose among those same profiles;
-it cannot invent new ranking policy.
+For a named domain without a matching native provider, search can match the
+query against public sitemap URLs and navigation labels. It can also read
+published Sphinx search data when the site advertises it. Scoped discovery
+uses short-lived per-site cache entries and observes robots rules and
+upstream backoff. A sitemap modification time never serves as a publication
+date. [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309)
+[Sitemap protocol](https://www.sitemaps.org/protocol.html)
+[Sphinx search data](https://www.sphinx-doc.org/en/master/usage/restructuredtext/directives.html)
 
-A time-bounded request (`day`, `week`, `month`, or `year`) uses age-limited
-SearXNG/page cache records and does not merge page or semantic retrieval memory.
-This prevents an old cached page from silently satisfying a freshness-sensitive
-query. Unbounded searches may reuse shared memory and report its source in each
-result.
+`map` combines links from the starting page and available sitemaps. It visits
+at most two child pages for sparse outlines. The returned tree is scoped to
+the starting URL, and the response reports when its URL limit is reached.
 
-## Staged search and page fetching
+Search tries up to three providers in parallel and can broaden to five when
+the initial pool underfills. Results are interleaved, deduplicated, and capped at
+`MAX_CANDIDATES` before the existing reranker runs. An enabled SearXNG fallback
+may contribute one request within the same discovery deadline. General queries
+have encyclopedia and entity coverage by default, with additional sources
+selected by topical cues. Known page URLs can be opened with `read`.
 
-Ordinary searches explicitly select two primary SearXNG engines. Technical
-queries start with Bing/Yandex and can broaden to GitHub, Stack Overflow and
-Fynd. Current events start with Bing News/Google News; academic queries start
-with Bing/arXiv; factual lookups start with Bing/Wikipedia. General queries
-start with Bing/Yandex and can broaden to Fynd/Wiby. The engine groups live in
-`config/routing.py` and must match the deployed SearXNG engine configuration.
-SearXNG continues to manage engine suspension after upstream errors.
+## Provider operations
 
-Fallback runs when the primary pool lacks at least `max(4, 2*num_results)`
-relevant candidates across two hosts. A request restricted to one domain only
-requires one host. Relevance uses the existing local reranker and its minimum
-score; this is a retrieval heuristic, not a calibrated confidence estimate.
-Fallback also runs when the first engine request fails. Each ordinary stage
-requests page one; research retains query variants and up to three pages with
-a broader engine pool. Primary and fallback candidates are interleaved before
-the pool limit so fallback sources can reach the final reranker.
+Every adapter declares its categories, native request filters, deadline,
+result limit, and minimum interval. Its normalized results include a URL,
+title, snippet, provider name, and a publication date when the source supplies
+one. Provider payloads are limited to 2 MiB. Add an implementation of
+`discovery.provider.Provider` and register it in
+`discovery.federation._configured_providers`. Retain the existing Valkey cache
+and pipeline when adding sources.
 
-Fetching probes up to two ranked pages first, then fills the remaining target.
-Rejected pages (including rate limits, access denials and login walls) retain
-search snippets while the next candidates are fetched. The attempt limit is
-`min(MAX_SCRAPE, max(2*target, target+2), candidate_count)`; successful fetches
-stop at the target. If `MAX_SCRAPE` already equals the target, replacement has
-no extra request allowance. Page and evidence caches remain shared.
+- `DISCOVERY_TIMEOUT` defaults to 5 seconds across discovery. Per-provider
+  deadlines can be shorter. Partial successes survive timeouts and access errors.
+- Providers limit concurrency and enforce a minimum interval per process.
+  HTTP rate limits, Retry-After, and Stack Exchange backoff start a cooldown.
+  Deployment replicas sharing a public IP also share the upstream quota.
+- The Valkey discovery cache uses a five-minute TTL by default. Successful
+  provider responses, including valid empty responses, can be cached. Concurrent
+  matching requests in one process share an upstream call. RSS feeds use a
+  single cached snapshot per URL and match the query locally.
+- `/health` and `/ready` show passive provider health and cooldowns. Default
+  readiness checks local Crawl4AI and Valkey. A direct provider outage leaves
+  the server available for other sources.
+- `meta.retrieval_steps` shows the provider, results, error class, and any
+  native date filter. The structured result's `provider` identifies its
+  discovery source. An underfilled response with provider or page-fetch
+  failures is marked degraded. Confirmed partial coverage is still returned.
 
-Structured search metadata includes `retrieval_steps` (query, engines, page,
-result count, failure flag), including cache-served retrievals. `scrape_top`
-reports pages attempted, including failed attempts. These fields make it
-possible to compare request budgets, source coverage and timing without
-adding another model call to search planning.
+PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
+searches its recent news index and reports article links. Its index timestamp
+cannot establish a publication date. Stack Exchange searches Stack Overflow,
+and Hugging Face searches model repositories. Data.gov returns catalog metadata.
+EDGAR availability depends on the SEC's access rules for the deployment's
+network. [PyPI JSON API](https://docs.pypi.org/api/json/)
+[GDELT DOC API](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/)
+[Stack Exchange advanced search](https://api.stackexchange.com/docs/advanced-search)
+[Hugging Face Hub endpoints](https://huggingface.co/docs/hub/api)
 
-A `time_range` constraint stays strict without replacing a documentation,
-academic, product or comparison topic with news. General engines are queried
-without an unsupported upstream date parameter, then sources are filtered
-locally. News routes still pass the filter to Bing News when querying it alone;
-other routes can contribute dated evidence even when Bing News is unavailable.
-Date-filtered ordinary searches consult both retrieval stages because snippet
-relevance alone cannot establish date coverage.
+## Fetching and freshness
 
-Only sources with a parseable date within the requested rolling window are
-returned: 1, 7, 30 or 365 days for day/week/month/year. Unknown, invalid, old and
-future dates are excluded. Search-index publication dates take precedence over
-extracted page dates. These are detected source dates, not independently
-verified publication claims. Retrieval/cache timestamps never qualify a source.
-`meta.date_filter` reports the cutoff, window end and exclusion counts;
-`retrieval_steps[].upstream_time_range` records native engine filtering.
-Empty results can mean dates were missing or out of range; they do not establish
-that no recent sources exist on the web. Date-eligible fetches count toward the
-fetch target, with the same hard attempt cap as unfiltered searches.
+Search reranks titles, snippets, and URLs before fetching selected pages.
+It targets three evidence pages for an ordinary first page. Dated searches
+can fetch more pages to verify dates. Fetches are bounded by `MAX_SCRAPE` and
+`SEARCH_FETCH_TIMEOUT` (10 seconds by default). Rejected or timed-out fetches
+retain provider snippets. The response shows up to ten distinct sources, with
+one short passage per leading result and brief snippets further down. Structured
+`scrape_top` counts attempted pages. The shared page cache also serves `read`.
 
-`degraded` indicates an unrecovered retrieval failure reducing the requested
-coverage, or a failed ranking stage. A rejected page or unavailable engine stays
-visible as a warning; when other sources fill the response, that warning alone
-does not recommend a retry. Inspect `scraped`, snippets and warning details to
-decide whether an individual source needs direct extraction.
+Time windows are strict rolling intervals of 1, 7, 30, or 365 days. Providers
+with date filtering receive an upstream filter where supported. After fetching
+pages, the pipeline excludes sources with unknown, old, or future dates. A
+provider publication date takes precedence over an extracted page date.
+Cached discovery responses and pages get tighter age limits for dated
+requests, and page and semantic memory are bypassed. The result's
+`meta.date_filter` includes the cutoff, window end, and exclusion counts.
 
-Sparse crawl warnings describe discovery from the supplied starting URL. For a
-possible leaf page they suggest `extract` for that document or a parent/index
-URL for multi-page crawling. They do not infer that the whole site is sparse,
-and the crawler never broadens its scope automatically.
-
-Recognizable Cloudflare/challenge shells are rejected as access errors, including
-HTTP-200 shells and previously cached shells. Failed cached extracts carry a
-non-empty error and no challenge body. Articles discussing Cloudflare remain
-valid documents.
+Unbounded requests can reuse existing page or semantic evidence with its
+retrieval source attached. Page snapshots, optional semantic chunks, and
+document and chunk handles expire in Valkey. Compose caps Valkey memory with
+eviction. The local reranking and embedding backends operate on retrieved text.

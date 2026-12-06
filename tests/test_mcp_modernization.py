@@ -1,40 +1,52 @@
+from unittest.mock import AsyncMock
+
 import pytest
 from fastmcp import Client
 
-from tests.conftest import server_app, server_module
+from tests.conftest import server_app
+from web_search_mcp import server
 
 
-@pytest.mark.asyncio
-async def test_tool_contracts_publish_bounded_json_schemas_and_annotations():
+async def test_mcp_publishes_three_compact_tools():
     async with Client(server_app) as client:
         tools = {tool.name: tool for tool in await client.list_tools()}
 
-    search = tools["search"]
-    query_schema = search.input_schema["properties"]["query"]
-    count_schema = search.input_schema["properties"]["num_results"]
-    time_schema = search.input_schema["properties"]["time_range"]["anyOf"][0]
-    domains_schema = search.input_schema["properties"]["include_domains"]["anyOf"][0]
+    assert set(tools) == {"search", "map", "read"}
+    expected_fields = {
+        "search": {"query", "time_range", "include_domains", "exclude_domains"},
+        "map": {"url"},
+        "read": {"target", "chunk_start"},
+    }
+    for name, required in (("search", "query"), ("map", "url"), ("read", "target")):
+        tool = tools[name]
+        assert set(tool.input_schema["properties"]) == expected_fields[name]
+        assert tool.input_schema["required"] == [required]
+        assert len(tool.description) < 60
+        assert "\n" not in tool.description
+        assert tool.output_schema is None
+        assert tool.annotations.read_only_hint is True
+        assert tool.annotations.destructive_hint is False
 
-    assert query_schema["minLength"] == 1
-    assert query_schema["maxLength"] == 1000
-    assert count_schema["minimum"] == 1
-    assert count_schema["maximum"] == 10
-    assert time_schema["enum"] == ["day", "week", "month", "year"]
-    assert domains_schema["maxItems"] == 20
-    assert search.annotations.read_only_hint is True
-    assert search.annotations.destructive_hint is False
-    assert search.annotations.idempotent_hint is True
-    assert search.annotations.open_world_hint is True
-    assert tools["read_evidence"].annotations.open_world_hint is False
+    query = tools["search"].input_schema["properties"]["query"]
+    assert query["minLength"] == 1
+    assert query["maxLength"] == 1000
 
 
-@pytest.mark.asyncio
-async def test_long_running_tools_are_task_eligible():
-    research = await server_module.mcp.get_tool("research")
-    crawl = await server_module.mcp.get_tool("crawl")
-    search = await server_module.mcp.get_tool("search")
+async def test_mcp_search_returns_one_page_with_brief_tail(monkeypatch):
+    results = [
+        {"rank": rank, "title": f"Source {rank}", "url": f"https://example.org/{rank}",
+         "passages": [{"text": f"Passage {rank} " * 200, "citation": f"{rank}.1"}]}
+        for rank in range(1, 11)
+    ]
+    search_impl = AsyncMock(return_value={"query": "topic", "results": results, "meta": {}})
+    monkeypatch.setattr(server, "search_impl", search_impl)
+    async with Client(server_app) as client:
+        response = await client.call_tool_mcp("search", {"query": "topic"})
 
-    assert "io.modelcontextprotocol/tasks" in server_module.mcp._extensions
-    assert research.task_config.mode == "optional"
-    assert crawl.task_config.mode == "optional"
-    assert search.task_config.mode == "forbidden"
+    assert search_impl.call_args.kwargs["num_results"] == 10
+    assert search_impl.call_args.kwargs["scrape_limit"] == 3
+    page = response.structured_content["results"]
+    assert len(page) == 10
+    assert all(len(item["passages"]) == 1 and len(item["passages"][0]["text"]) <= 700 for item in page[:3])
+    assert all(not item["passages"] and len(item["snippet"]) <= 240 for item in page[3:])
+    assert "[Source 10](https://example.org/10)" in response.content[0].text

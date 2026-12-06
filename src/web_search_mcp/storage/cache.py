@@ -29,6 +29,8 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import time
+from collections.abc import Awaitable, Callable
 from typing import Any
 
 import redis.asyncio as _resp_client
@@ -37,7 +39,7 @@ import redis.asyncio as _resp_client
 _DEFAULT_URL = "redis://valkey:6379/0"
 def _ttl_env(name: str, default: int) -> int:
     """Read an optional TTL env var, falling back to a sane default."""
-    return int(os.environ.get(name, str(default)))
+    return int(os.environ.get(name) or str(default))
 
 
 # CACHE_TTL_S remains the coarse global default. Per-cache TTL env vars
@@ -47,6 +49,7 @@ def _ttl_env(name: str, default: int) -> int:
 # is explicitly set.
 _DEFAULT_TTL_S = _ttl_env("CACHE_TTL_S", 3600)
 SEARXNG_CACHE_TTL_S = _ttl_env("SEARXNG_CACHE_TTL_S", min(_DEFAULT_TTL_S, 900) if _DEFAULT_TTL_S else 0)
+DISCOVERY_CACHE_TTL_S = _ttl_env("DISCOVERY_CACHE_TTL_S", min(_DEFAULT_TTL_S, 300) if _DEFAULT_TTL_S else 0)
 PAGE_CACHE_TTL_S = _ttl_env("PAGE_CACHE_TTL_S", max(_DEFAULT_TTL_S, 86400) if _DEFAULT_TTL_S else 0)
 SEEN_URL_TTL_S = _ttl_env("SEEN_URL_TTL_S", _DEFAULT_TTL_S)
 CONTENT_ALIAS_TTL_S = _ttl_env("CONTENT_ALIAS_TTL_S", PAGE_CACHE_TTL_S)
@@ -101,6 +104,7 @@ class KVCache:
         self._ttl = ttl
         self._hits_key = f"ws:stats:{prefix}:hits"
         self._misses_key = f"ws:stats:{prefix}:misses"
+        self._inflight: dict[str, asyncio.Task] = {}
 
     def _key(self, key: str) -> str:
         return f"{self._prefix}:{key}"
@@ -134,6 +138,40 @@ class KVCache:
             json.dumps(value),
             ex=resolved,
         )
+
+    async def get_or_load(
+        self, key: str, load: Callable[[], Awaitable[dict]], *,
+        max_age_seconds: int | None = None,
+        cache_if: Callable[[dict], bool] = bool,
+    ) -> dict:
+        """Coalesce cache misses without propagating a caller's cancellation."""
+        cached = await self.get(key)
+        if cached is not None:
+            if "payload" not in cached and max_age_seconds is None:
+                return cached
+            if "payload" in cached and (
+                max_age_seconds is None or time.time() - cached["cached_at"] <= max_age_seconds
+            ):
+                return cached["payload"]
+
+        async def refresh() -> dict:
+            result = await load()
+            if cache_if(result):
+                await self.set(key, {"cached_at": time.time(), "payload": result})
+            return result
+
+        task = self._inflight.get(key)
+        if task is None:
+            task = asyncio.create_task(refresh())
+            self._inflight[key] = task
+
+            def finish(completed: asyncio.Task) -> None:
+                self._inflight.pop(key, None)
+                if not completed.cancelled():
+                    completed.exception()
+
+            task.add_done_callback(finish)
+        return await asyncio.shield(task)
 
     async def set_many(self, items: list[tuple[str, Any]]) -> None:
         """Persist a batch through one connection instead of fan-out tasks."""
@@ -178,6 +216,7 @@ page_cache = KVCache("ws:page", ttl=PAGE_CACHE_TTL_S)
 # query cached with no filters can still serve a follow-up that adds an
 # include_domains constraint without a cache miss.
 searxng_cache = KVCache("ws:searxng", ttl=SEARXNG_CACHE_TTL_S)
+discovery_cache = KVCache("ws:discovery:v1", ttl=DISCOVERY_CACHE_TTL_S)
 # Stored as individual keys rather than a set so each URL carries its
 # own TTL, matching the per-entry expiry TTLCache used to give us.
 seen_urls = KVCache("ws:seen", ttl=SEEN_URL_TTL_S)

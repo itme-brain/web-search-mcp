@@ -6,6 +6,9 @@ from web_search_mcp import observability
 from tests.conftest import URLS_A, make_search_results, server_module
 
 
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
+
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
     return [(i, 0.5) for i in range(len(documents))]
 

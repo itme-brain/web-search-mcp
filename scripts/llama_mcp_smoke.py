@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 from fastmcp import Client
 
-_ALLOWED_TOOLS = frozenset({"search", "research", "read_evidence"})
+_ALLOWED_TOOLS = frozenset({"search", "map", "read"})
 _DEFAULT_MAX_ROUNDS = 8
 _MAX_TOOL_RESULT_CHARS = 24000
 
@@ -144,10 +144,7 @@ async def _run() -> int:
                     if not isinstance(arguments, dict):
                         raise ValueError(f"tool arguments for {name} must be an object")
                     result = await mcp_client.call_tool_mcp(name, arguments)
-                    payload = result.structured_content
-                    if payload is None:
-                        payload = {"content": [getattr(item, "text", "") for item in result.content]}
-                    content = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+                    content = "\n".join(item.text for item in result.content if item.type == "text")
                     messages.append({
                         "role": "tool",
                         "tool_call_id": call_id,

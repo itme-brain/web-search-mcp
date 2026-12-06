@@ -1,14 +1,16 @@
 [
   {
     "id": "tech-python-docs",
-    "query": "python asyncio taskgroup tutorial",
+    "query": "asyncio TaskGroup cancellation behavior",
     "include_domains": ["docs.python.org"],
     "notes": "Documentation-focused lookup.",
     "judgments": {
       "expected_domains": ["docs.python.org"],
+      "expected_urls": ["https://docs.python.org/3/library/asyncio-task.html"],
       "freshness_sensitive": false,
-      "top3_usefulness_target": 2,
-      "top5_usefulness_target": 2
+      "top3_usefulness_target": 1,
+      "top5_usefulness_target": 1,
+      "top10_usefulness_target": 1
     }
   },
   {

@@ -27,7 +27,6 @@ class WarningModel(StrictModel):
 
 
 class TimingModel(StrictModel):
-    preprocessing: int | None = None
     search: int | None = None
     candidate_rerank: int | None = None
     scrape: int | None = None
@@ -39,15 +38,6 @@ class TimingModel(StrictModel):
 class RerankerModel(StrictModel):
     name: str
     model: str
-
-
-class PreprocessingModel(StrictModel):
-    enabled: bool = False
-    configured: bool = False
-    model: str
-    artifact: dict[str, str]
-    planning_used: bool = False
-    digest_used: bool = False
 
 
 class DocumentMetadataModel(StrictModel):
@@ -65,6 +55,9 @@ class DocumentMetadataModel(StrictModel):
     language: str | None = None
     canonical_url: str | None = None
     final_url: str | None = None
+    source: str | None = None
+    api_url: str | None = None
+    pageid: int | None = None
     diagnostic: str | None = None
     http_status: int | None = None
     retry_after_seconds: float | None = None
@@ -85,6 +78,7 @@ class SearchResultModel(StrictModel):
     url: str
     domain: str
     source_type: str | None = None
+    provider: str | None = None
     retrieval_source: str | None = None
     best_score: float | None = None
     latest_date: str | None = None
@@ -100,13 +94,17 @@ class SearchResultModel(StrictModel):
 
 class EvidenceReadResponseModel(StrictModel):
     reference: str
+    status: str
     kind: str
-    document_id: str
+    document_id: str | None = None
     chunk_id: str | None = None
     url: str
     title: str | None = None
     content: str
-    resource_uri: str
+    resource_uri: str | None = None
+    cached: bool
+    error: str | None = None
+    metadata: DocumentMetadataModel | None = None
     chunk_start: int | None = None
     chunks_returned: int | None = None
     total_chunks: int | None = None
@@ -117,7 +115,9 @@ class EvidenceReadResponseModel(StrictModel):
 
 class RetrievalStepModel(StrictModel):
     query: str
-    engines: list[str]
+    engines: list[str] = []
+    provider: str | None = None
+    error: str | None = None
     page: int
     results: int
     failed: bool
@@ -138,8 +138,6 @@ class SearchMetaModel(StrictModel):
     profile: str = "search"
     intent: str = "general_web_research"
     candidate_pool_size: int = 0
-    overview: list[str] = []
-    gaps: list[str] = []
     next_actions: list[str] = []
     num_results_requested: int
     num_results_returned: int
@@ -152,7 +150,6 @@ class SearchMetaModel(StrictModel):
     retrieval_steps: list[RetrievalStepModel] = []
     date_filter: DateFilterModel | None = None
     reranker: RerankerModel
-    preprocessing: PreprocessingModel
     semantic_hits: int = 0
     degraded: bool
     warnings: list[WarningModel]
@@ -219,6 +216,7 @@ class MapMetaModel(StrictModel):
     max_urls_requested: int
     urls_returned: int
     pages_visited: int
+    limit_reached: bool = False
     warnings: list[WarningModel]
     timings_ms: TimingModel
 

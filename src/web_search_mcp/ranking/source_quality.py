@@ -44,7 +44,7 @@ SOURCE_TYPE_ALIASES = {
     "stackoverflow": "qa",
     "blog": "blog",
     "pdf": "pdf",
-    "paper": "pdf",
+    "paper": "paper",
     "web": "web",
 }
 
@@ -60,6 +60,8 @@ def source_type(url: str) -> str:
         return "repo"
     if path.endswith(".pdf"):
         return "pdf"
+    if domain in {"doi.org", "pubmed.ncbi.nlm.nih.gov"} or (domain == "arxiv.org" and path.startswith("/abs/")):
+        return "paper"
     if domain in _SOCIAL_DOMAINS:
         return "web"
     if any(part in domain for part in ("medium.com", "substack.com", "blog")) or "/blog" in path:
@@ -94,7 +96,11 @@ def normalize_source_types(source_types: list[str] | None) -> list[str] | None:
 
 
 def matches_source_types(url: str, source_types: list[str] | None) -> bool:
-    return not source_types or source_type(url) in source_types
+    return not source_types or matches_kind((source_type(url),), source_types)
+
+
+def matches_kind(kinds: tuple[str, ...], source_types) -> bool:
+    return any(kind in source_types or (kind == "pdf" and "paper" in source_types) for kind in kinds)
 
 
 def source_boost(kind: str) -> float:
@@ -105,6 +111,7 @@ def source_boost(kind: str) -> float:
         "mailing_list": 0.035,
         "qa": 0.015,
         "pdf": 0.012,
+        "paper": 0.012,
         "web": 0.0,
         "blog": -0.02,
     }.get(kind, 0.0)
@@ -134,18 +141,6 @@ def query_entity_boost(query: str, entry: dict) -> float:
     haystack = f"{entry.get('title', '')} {entry.get('url', '')}".lower()
     matches = sum(term in haystack for term in terms)
     return min(0.08, matches * 0.04)
-
-
-def synthesis_eligible(result: dict) -> bool:
-    """Keep weak/social evidence visible without letting it drive summaries."""
-    url = result.get("url") or ""
-    domain = _domain_from_url(url).lower()
-    kind = source_type(url)
-    if domain in _SOCIAL_DOMAINS or domain in _LOW_QUALITY_DOMAINS or domain.endswith(".github.io"):
-        return False
-    if kind in {"issue_tracker", "qa"}:
-        return False
-    return kind in {"official_docs", "repo", "pdf", "blog"} or domain.endswith((".gov", ".edu"))
 
 
 def content_quality_boost(entry: dict) -> float:

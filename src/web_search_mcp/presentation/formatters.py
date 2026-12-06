@@ -6,7 +6,11 @@ the impls so the dict shape is independently testable and the Python
 scripting layer (`from web_search_mcp.tools.search import search_impl`) gets untouched dicts.
 """
 
+from collections import defaultdict
+
 import mdformat
+
+from web_search_mcp.common import _normalize_url
 
 
 def _render_markdown(sections: list[str]) -> str:
@@ -34,14 +38,6 @@ def _chunk_range(ids: list[int]) -> str | None:
         start = prev = n
     spans.append(str(start) if start == prev else f"{start}..{prev}")
     return ", ".join(spans)
-
-
-def _rank_band(rank: int) -> str:
-    if rank == 1:
-        return "top match"
-    if rank <= 3:
-        return "strong match"
-    return "possible match"
 
 
 def _render_kv_block(items: list[tuple[str, str | None]]) -> str:
@@ -124,16 +120,38 @@ def _tree_block(entries: list[dict]) -> str:
     return "\n".join(_tree_line(entry) for entry in entries)
 
 
+def _first_search_page(response: dict) -> dict:
+    """Budget one passage per leading result and a short preview for the rest."""
+    def preview(text: str, limit: int) -> str:
+        text = " ".join(text.split())
+        return text if len(text) <= limit else text[:limit - 1].rstrip() + "…"
+
+    results = []
+    for rank, result in enumerate(response["results"], 1):
+        item = dict(result)
+        passages = item["passages"]
+        snippet = item.pop("snippet", None)
+        content = item.pop("content", None)
+        snippet = snippet or content
+        if rank <= 3 and passages:
+            item["passages"] = [passages[0] | {"text": preview(passages[0]["text"], 700)}]
+        else:
+            item["passages"] = []
+            if not snippet and passages:
+                snippet = passages[0]["text"]
+            if snippet:
+                item["snippet"] = preview(snippet, 240)
+        results.append(item)
+    return response | {"results": results}
+
+
 def _format_search_results(response: dict) -> str:
     """Format search response as markdown for LLM consumption."""
     parts = [("query", response["query"])]
     if response.get("time_range"):
         parts.append(("time_range", response["time_range"]))
     meta = response.get("meta", {})
-    parts.append(("profile", meta.get("profile", "search")))
     parts.append(("results", str(meta.get("num_results_returned", len(response.get("results", []))))))
-    if meta.get("max_passages"):
-        parts.append(("passages/source", str(meta["max_passages"])))
     header = _render_kv_block(parts)
     warnings = meta.get("warnings", [])
     issues_block = _render_issues_block(
@@ -141,13 +159,6 @@ def _format_search_results(response: dict) -> str:
     )
 
     sections = [header]
-    if meta.get("profile") == "research":
-        overview = meta.get("overview") or []
-        if overview:
-            sections.append("overview:\n" + "\n".join(f"- {line}" for line in overview))
-        gaps = meta.get("gaps") or []
-        if gaps:
-            sections.append("gaps:\n" + "\n".join(f"- {line}" for line in gaps))
     next_actions = meta.get("next_actions") or []
     if next_actions:
         sections.append("next:\n" + "\n".join(f"- {line}" for line in next_actions))
@@ -156,7 +167,7 @@ def _format_search_results(response: dict) -> str:
     for r in response.get("results", []):
         title = r.get("title", "Untitled")
         url = r.get("url", "")
-        content = r.get("content", "")
+        content = r.get("content") or r.get("snippet", "")
         meta_parts: list[str] = []
         rank = r.get("rank")
         title_prefix = f"{rank}. " if isinstance(rank, int) else ""
@@ -169,8 +180,6 @@ def _format_search_results(response: dict) -> str:
         metadata = r.get("metadata") or {}
         if isinstance(metadata, dict) and metadata.get("date"):
             meta_parts.append(str(metadata["date"]))
-        if isinstance(rank, int) and rank <= 3:
-            meta_parts.append(_rank_band(rank))
         if r.get("scraped") is False:
             meta_parts.append("snippet")
         else:
@@ -194,6 +203,8 @@ def _format_search_results(response: dict) -> str:
             section_lines.append("\n".join(evidence_lines))
         elif content:
             section_lines.append(content)
+        if isinstance(rank, int) and rank <= 3 and r.get("resource_uri"):
+            section_lines.append(f"[Read evidence]({r['resource_uri']})")
         sections.append("---")
         sections.append("\n\n".join(section_lines))
 
@@ -278,9 +289,33 @@ def _format_map_results(response: dict) -> str:
     if warn_block:
         sections.append(warn_block)
         sections.append("---")
-    sections.append(_tree_block(response.get("results", [])))
+    results = response.get("results", [])
+    if meta.get("limit_reached"):
+        sections.append(f"URL limit reached ({len(results)} shown).")
+    sections.append(_tree_block(_map_tree_order(results)))
 
     return _render_markdown(sections)
+
+
+def _map_tree_order(results: list[dict]) -> list[dict]:
+    """Group breadth-first discovery results by their actual parent for display."""
+    if not results:
+        return []
+    root = results[0]
+    by_url = {_normalize_url(entry["url"]): entry for entry in results}
+    children: dict[str, list[dict]] = defaultdict(list)
+    for entry in results[1:]:
+        parent = by_url.get(_normalize_url(entry.get("discovered_from") or ""), root)
+        if parent["depth"] >= entry["depth"]:
+            parent = root
+        children[parent["url"]].append(entry)
+
+    def walk(entry: dict, depth: int):
+        yield entry | {"depth": depth}
+        for child in children[entry["url"]]:
+            yield from walk(child, depth + 1)
+
+    return list(walk(root, 0))
 
 
 def _format_crawl_results(response: dict) -> str:

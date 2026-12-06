@@ -5,12 +5,20 @@ x-healthcheck-defaults: &healthcheck-defaults
   start_period: 30s
 
 x-mcp-environment: &mcp-environment
-  SEARXNG_URL: http://searxng:8080
+  SEARCH_MODE: ${SEARCH_MODE:-federated}
+  DISCOVERY_TIMEOUT: ${DISCOVERY_TIMEOUT:-5}
+  SEARCH_FETCH_TIMEOUT: ${SEARCH_FETCH_TIMEOUT:-10}
+  DISCOVERY_CACHE_TTL_S: ${DISCOVERY_CACHE_TTL_S:-}
+  SEARCH_CONTACT: ${SEARCH_CONTACT:-}
+  SEARCH_RSS_FEEDS: ${SEARCH_RSS_FEEDS:-}
+  SEARCH_DISABLED_PROVIDERS: ${SEARCH_DISABLED_PROVIDERS:-}
+  DATA_GOV_API_KEY: ${DATA_GOV_API_KEY:-}
+  ENABLE_SEARXNG_FALLBACK: ${ENABLE_SEARXNG_FALLBACK:-0}
+  SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
   CRAWL4AI_URL: http://crawl4ai:11235
   CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:?run `just setup` to generate the internal Crawl4AI token}
   RERANK_BACKEND: ${RERANK_BACKEND:-flashrank}
   VALKEY_URL: redis://valkey:6379/0
-  FASTMCP_DOCKET_URL: redis://valkey:6379/1
   FASTMCP_STATELESS_HTTP: "true"
   RERANK_MODEL: ${RERANK_MODEL:-ms-marco-MiniLM-L-12-v2}
   RERANK_DEVICE: ${RERANK_DEVICE:-cpu}
@@ -32,14 +40,6 @@ x-mcp-environment: &mcp-environment
   EMBEDDING_PASSAGE_PREFIX: '${EMBEDDING_PASSAGE_PREFIX:-}'
   SEMANTIC_TOP_K: ${SEMANTIC_TOP_K:-20}
   EVIDENCE_TTL_S: ${EVIDENCE_TTL_S:-604800}
-  ENABLE_LFM_PREPROCESSING: ${ENABLE_LFM_PREPROCESSING:-0}
-  LFM_BASE_URL: ${LFM_BASE_URL:-http://lfm:8080/v1}
-  LFM_MODEL: ${LFM_MODEL:-LFM2.5-2.6B-Q8_0.gguf}
-  LFM_HF_REPO: ${LFM_HF_REPO:-LiquidAI/LFM2.5-2.6B-GGUF}
-  LFM_HF_FILE: ${LFM_HF_FILE:-LFM2.5-2.6B-Q8_0.gguf}
-  LFM_API_KEY: ${LFM_API_KEY:-}
-  LFM_TIMEOUT: ${LFM_TIMEOUT:-45}
-  LFM_MAX_INPUT_CHARS: ${LFM_MAX_INPUT_CHARS:-24000}
 
 services:
   web-search-mcp:
@@ -54,8 +54,6 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3).read()"]
     depends_on:
-      searxng:
-        condition: service_healthy
       crawl4ai:
         condition: service_healthy
       valkey:
@@ -71,70 +69,19 @@ services:
     environment:
       <<: *mcp-environment
       VALKEY_URL: redis://valkey:6379/2
-      FASTMCP_DOCKET_URL: redis://valkey:6379/3
     healthcheck:
       <<: *healthcheck-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3).read()"]
     depends_on:
-      searxng:
-        condition: service_healthy
       crawl4ai:
         condition: service_healthy
       valkey:
         condition: service_healthy
 
-  lfm:
-    image: ${LLAMA_CPP_IMAGE:-ghcr.io/ggml-org/llama.cpp:server-b10326@sha256:bedbb0f38ff2c84893d2df350473fd438875d9ec23d23ce98e96df240e77d6ba}
-    container_name: web-search-lfm
-    profiles: ["lfm"]
-    restart: unless-stopped
-    cpus: ${LFM_CPUS:-8}
-    mem_limit: ${LFM_MEMORY_LIMIT:-6g}
-    environment:
-      - LLAMA_CACHE=/models
-    command:
-      - --hf-repo
-      - ${LFM_HF_REPO:-LiquidAI/LFM2.5-2.6B-GGUF}
-      - --hf-file
-      - ${LFM_HF_FILE:-LFM2.5-2.6B-Q8_0.gguf}
-      - --alias
-      - ${LFM_MODEL:-LFM2.5-2.6B-Q8_0.gguf}
-      - --host
-      - 0.0.0.0
-      - --port
-      - "8080"
-      - --device
-      - none
-      - --n-gpu-layers
-      - "0"
-      - --ctx-size
-      - ${LFM_CTX_SIZE:-8192}
-      - --parallel
-      - "1"
-      - --reasoning
-      - "off"
-      - --reasoning-budget
-      - "0"
-      - --threads
-      - ${LFM_THREADS:-8}
-      - --threads-batch
-      - ${LFM_THREADS_BATCH:-8}
-      - --batch-size
-      - ${LFM_BATCH_SIZE:-512}
-      - --ubatch-size
-      - ${LFM_UBATCH_SIZE:-128}
-    volumes:
-      - lfm-models:/models
-    healthcheck:
-      interval: 10s
-      timeout: 5s
-      retries: 12
-      start_period: 10m
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
-
   searxng:
     image: ${SEARXNG_IMAGE:-docker.io/searxng/searxng:2026.8.5-1689cb1b5}
     container_name: searxng
+    profiles: ["searxng"]
     restart: unless-stopped
     volumes:
       # Mount only settings.yml as read-only so the SearXNG entrypoint can't
@@ -176,4 +123,3 @@ services:
 volumes:
   searxng-data:
   valkey-data:
-  lfm-models:

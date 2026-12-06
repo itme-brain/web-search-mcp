@@ -3,157 +3,88 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests.conftest import server_module
-
-PATCH_DEEP_CRAWL = "web_search_mcp.tools.map._deep_crawl"
-
-
-def _page(
-    url: str,
-    *,
-    title: str | None = None,
-    depth: int = 1,
-    parent: str | None = None,
-) -> dict:
-    metadata = {"depth": depth}
-    if parent is not None:
-        metadata["parent_url"] = parent
-    if title is not None:
-        metadata["title"] = title
-    return {
-        "url": url,
-        "metadata": metadata,
-        "title": title,
-    }
+from web_search_mcp.discovery import sites
 
 
-@pytest.mark.asyncio
+ROOT = "https://docs.example.com/guide/"
+
+
+@pytest.fixture
+def site(monkeypatch):
+    navigation = AsyncMock(return_value={"title": "Guide", "links": [], "visited": True})
+    sitemap = AsyncMock(return_value=[])
+    monkeypatch.setattr(sites, "site_policy", AsyncMock(return_value={}))
+    monkeypatch.setattr(sites, "navigation", navigation)
+    monkeypatch.setattr(sites, "sitemap_urls", sitemap)
+    return navigation, sitemap
+
+
 async def test_map_validates_url():
     with pytest.raises(ValueError, match="invalid URL"):
         await server_module.map_impl("notaurl")
 
 
-@pytest.mark.asyncio
-async def test_map_returns_root_plus_tree_nodes():
-    mock = AsyncMock(return_value=[
-        _page("https://docs.example.com", title="Docs Home", depth=0),
-        _page("https://docs.example.com/guide", title="Guide", depth=1, parent="https://docs.example.com"),
-        _page("https://docs.example.com/guide/install", title="Install", depth=2, parent="https://docs.example.com/guide"),
-        _page("https://docs.example.com/api", title="API", depth=1, parent="https://docs.example.com"),
-    ])
+async def test_map_fills_tree_from_sitemap_without_fetching_children(site):
+    navigation, sitemap = site
+    section, sibling, child = ROOT + "intro/", ROOT + "api/", ROOT + "intro/install.html"
+    navigation.return_value["links"] = [{"url": section, "title": "Intro"}, {"url": sibling, "title": "API"}]
+    sitemap.return_value = [child, "https://docs.example.com/unrelated", ROOT + "other"]
+    response = await server_module.map_impl(ROOT, max_urls=4)
+    tree = {entry["url"]: entry for entry in response["results"]}
 
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=10)
-
-    urls = [r["url"] for r in payload["results"]]
-    assert urls[0] == "https://docs.example.com"
-    assert payload["results"][0]["depth"] == 0
-    assert payload["results"][0]["link_type"] == "seed"
-    assert "https://docs.example.com/guide" in urls
-    assert "https://docs.example.com/guide/install" in urls
-    assert "https://docs.example.com/api" in urls
-    install = next(r for r in payload["results"] if r["url"].endswith("/install"))
-    assert install["depth"] == 2
-    assert install["discovered_from"] == "https://docs.example.com/guide"
-    assert payload["meta"]["pages_visited"] == 4
+    assert set(tree) == {ROOT, section, sibling, child}
+    assert tree[child]["discovered_from"] == section
+    assert tree[child]["depth"] == 2
+    assert response["meta"]["pages_visited"] == 1
+    assert response["meta"]["limit_reached"] is True
+    navigation.assert_awaited_once()
 
 
-@pytest.mark.asyncio
-async def test_map_honors_max_urls():
-    mock = AsyncMock(return_value=[
-        _page("https://docs.example.com", title="Root", depth=0),
-        *[
-            _page(f"https://docs.example.com/page-{i}", title=f"P{i}", depth=1, parent="https://docs.example.com")
-            for i in range(20)
-        ],
-    ])
+async def test_map_fetches_a_bounded_number_of_children_when_sparse(site):
+    navigation, _ = site
+    sections = [ROOT + f"s{i}/" for i in range(3)]
+    child = sections[0] + "install.html"
 
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=5)
-
-    assert len(payload["results"]) == 5
-    assert payload["meta"]["urls_returned"] == 5
-
-
-@pytest.mark.asyncio
-async def test_map_applies_include_patterns_through_deep_crawl():
-    mock = AsyncMock(return_value=[])
-
-    with patch(PATCH_DEEP_CRAWL, mock):
-        await server_module.map_impl(
-            "https://docs.example.com",
-            max_urls=10,
-            include_patterns=["https://docs.example.com/api/*"],
+    def get_links(url, origin, policy):
+        links = (
+            [{"url": section, "title": section} for section in sections] if url == ROOT
+            else [{"url": child, "title": "Install"}] if url == sections[0] else []
         )
+        return {"title": "Page", "links": links, "visited": True}
 
-    assert mock.call_args.kwargs["include_patterns"] == ["https://docs.example.com/api/*"]
-
-
-@pytest.mark.asyncio
-async def test_map_deduplicates_on_normalized_url():
-    mock = AsyncMock(return_value=[
-        _page("https://docs.example.com", title="Root", depth=0),
-        _page("https://docs.example.com/guide/", title="A", depth=1, parent="https://docs.example.com"),
-        _page("https://docs.example.com/guide", title="B", depth=1, parent="https://docs.example.com"),
-        _page("https://docs.example.com/guide?utm_source=x", title="C", depth=1, parent="https://docs.example.com"),
-    ])
-
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=10)
-
-    guide_count = sum(1 for r in payload["results"] if "/guide" in r["url"])
-    assert guide_count == 1
+    navigation.side_effect = get_links
+    result = await server_module.map.fn(ROOT)
+    assert [call.args[0] for call in navigation.await_args_list] == [ROOT, *sections[:2]]
+    assert result.structured_content["meta"]["pages_visited"] == 3
+    text = result.content[0].text
+    assert text.index(sections[0]) < text.index(child) < text.index(sections[1])
 
 
-@pytest.mark.asyncio
-async def test_map_sparse_discovery_returns_root_only():
-    mock = AsyncMock(return_value=[])
-
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=10)
-
-    assert len(payload["results"]) == 1
-    assert payload["results"][0]["url"] == "https://docs.example.com"
-    assert payload["meta"]["warnings"] == []
-    assert payload["meta"]["pages_visited"] == 1
-
-
-@pytest.mark.asyncio
-async def test_map_discovery_failure_emits_warning_and_returns_root():
-    mock = AsyncMock(side_effect=RuntimeError("crawl4ai offline"))
-
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=5)
-
-    assert len(payload["results"]) == 1
-    assert payload["results"][0]["url"] == "https://docs.example.com"
-    assert any(w["type"] == "link_discovery_failed" for w in payload["meta"]["warnings"])
-    assert payload["meta"]["pages_visited"] == 0
+async def test_map_filters_scope_and_deduplicates_tracking_links(site):
+    navigation, sitemap = site
+    page = ROOT + "api/installation"
+    navigation.return_value["links"] = [
+        {"url": page, "title": "Install"},
+        {"url": ROOT + "tutorials", "title": "Tutorial"},
+        {"url": "https://external.example/guide/api", "title": "External"},
+    ]
+    sitemap.return_value = [page + "?utm_source=test", ROOT + "manual"]
+    result = await server_module.map_impl(ROOT, include_patterns=[ROOT + "api/*"])
+    assert [entry["url"] for entry in result["results"]] == [ROOT, page]
 
 
-@pytest.mark.asyncio
-async def test_map_max_urls_exceeds_available_returns_all():
-    mock = AsyncMock(return_value=[
-        _page("https://docs.example.com", title="Root", depth=0),
-        _page("https://docs.example.com/a", title="A", depth=1, parent="https://docs.example.com"),
-        _page("https://docs.example.com/b", title="B", depth=1, parent="https://docs.example.com"),
-    ])
-
-    with patch(PATCH_DEEP_CRAWL, mock):
-        payload = await server_module.map_impl("https://docs.example.com", max_urls=50)
-
-    assert len(payload["results"]) == 3
-    assert payload["meta"]["urls_returned"] == 3
+async def test_map_retains_sitemap_if_navigation_is_unavailable(site):
+    navigation, sitemap = site
+    navigation.side_effect = RuntimeError("Origin unavailable")
+    sitemap.return_value = [ROOT + "install"]
+    result = await server_module.map_impl(ROOT)
+    assert [entry["url"] for entry in result["results"]] == [ROOT, ROOT + "install"]
+    assert result["meta"]["warnings"][0]["source"] == "navigation"
+    assert result["meta"]["pages_visited"] == 0
 
 
-def test_registrable_domain_basic():
-    rd = server_module._registrable_domain
-    assert rd("docs.pydantic.dev") == "pydantic.dev"
-    assert rd("pydantic.dev") == "pydantic.dev"
-    assert rd("logfire.pydantic.dev") == "pydantic.dev"
-    assert rd("a.b.c.example.com") == "example.com"
-    assert rd("example.com") == "example.com"
-    assert rd("www.example.com") == "example.com"
-    assert rd("docs.service.example.co.uk") == "example.co.uk"
+def _page(url, *, title, depth, parent=None):
+    return {"url": url, "title": title, "metadata": {"depth": depth, "parent_url": parent}}
 
 
 @pytest.mark.asyncio

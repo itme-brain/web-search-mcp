@@ -1,6 +1,6 @@
 from web_search_mcp.config.search import candidate_budget
 from web_search_mcp.ranking.intent import classify
-from web_search_mcp.ranking.query_expansion import keyphrase, search_queries
+from web_search_mcp.ranking.terms import query_terms
 from web_search_mcp.tools.search import _interleave_result_groups
 import pytest
 
@@ -29,20 +29,13 @@ def test_comparison_intent_precedes_product_keywords():
     assert profile.name == "comparison"
 
 
-def test_research_expansion_uses_intent_specific_queries():
-    queries = search_queries("battery chemistry", "research", "academic_research")
-
-    assert any("arxiv" in query for query in queries)
-    assert all("github gitlab" not in query for query in queries)
-
-
-def test_research_keyphrase_starts_with_subject_not_query_modifiers():
-    assert keyphrase("What are current best practices for microservices architecture?") == (
-        "microservices architecture"
-    )
+def test_provider_terms_drop_query_modifiers():
+    assert query_terms("What are current best practices for microservices architecture?") == [
+        "microservices", "architecture",
+    ]
 
 
-def test_research_candidate_merge_fairly_represents_query_variants():
+def test_candidate_merge_fairly_represents_provider_groups():
     groups = [
         [{"url": f"https://broad.example/{i}"} for i in range(10)],
         [{"url": f"https://subject.example/{i}"} for i in range(10)],
@@ -62,5 +55,5 @@ def test_research_candidate_merge_fairly_represents_query_variants():
 
 
 def test_candidate_pool_is_larger_than_final_result_budget():
-    assert candidate_budget("search", 3) > 3
-    assert candidate_budget("research", 8) > 8
+    assert candidate_budget(3) > 3
+    assert candidate_budget(8) > 8

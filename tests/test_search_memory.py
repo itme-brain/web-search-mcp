@@ -6,6 +6,9 @@ from tests.conftest import make_search_results, server_module
 from web_search_mcp.tools.search import _persist_search_memory
 
 
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
+
 PATCH_SEARCH = "web_search_mcp.tools.search._search"
 PATCH_SCRAPE = "web_search_mcp.storage.pages._scrape"
 PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"

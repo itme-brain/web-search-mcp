@@ -2,7 +2,6 @@
 
 import asyncio
 from collections import OrderedDict
-from email.utils import parsedate_to_datetime
 from fnmatch import fnmatchcase
 import logging
 import math
@@ -19,24 +18,11 @@ from web_search_mcp.config.settings import CRAWL4AI_API_TOKEN, CRAWL4AI_URL, REQ
 from web_search_mcp.crawling import client as crawl
 from web_search_mcp.extraction.html import _build_document_metadata, _extract_markdown
 from web_search_mcp.extraction.blocks import block_diagnostic
+from web_search_mcp.http.policy import retry_after_seconds
 
 log = logging.getLogger("web-search-mcp")
 _host_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _rate_limits: OrderedDict[str, float] = OrderedDict()
-
-
-def _retry_after_seconds(headers: dict) -> float:
-    value = next((v for k, v in headers.items() if k.lower() == "retry-after"), None)
-    if value is None:
-        return 60
-    try:
-        seconds = float(value)
-    except (TypeError, ValueError):
-        try:
-            seconds = parsedate_to_datetime(value).timestamp() - time.time()
-        except (TypeError, ValueError, OverflowError):
-            return 60
-    return max(1, seconds) if math.isfinite(seconds) else 60
 
 
 def _crawl_failure_metadata(result: dict) -> dict | None:
@@ -53,7 +39,7 @@ def _crawl_failure_metadata(result: dict) -> dict | None:
     if status is not None:
         metadata["http_status"] = status
     if status == 429:
-        metadata["retry_after_seconds"] = _retry_after_seconds(result.get("response_headers") or {})
+        metadata["retry_after_seconds"] = retry_after_seconds(result.get("response_headers") or {})
     return metadata
 
 

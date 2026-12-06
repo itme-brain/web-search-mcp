@@ -5,8 +5,11 @@ from fastmcp import Client
 
 from tests.conftest import URLS_A, make_search_results, server_app, server_module
 
+
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
 PATCH_SEARCH = "web_search_mcp.tools.search._search"
-PATCH_EXTRACT_IMPL = "web_search_mcp.server.extract_impl"
+PATCH_FETCH_DOCUMENT = "web_search_mcp.extraction.documents.fetch_document"
 PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
 
 
@@ -15,45 +18,27 @@ def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float
 
 
 @pytest.mark.asyncio
-async def test_extract_url_returns_structured_result_from_tool():
-    extract_mock = AsyncMock(return_value={
-        "query": None,
-        "results": [
-            {
-                "url": "https://example.com/a1",
-                "domain": "example.com",
-                "status": "ok",
-                "content_type": "text/html",
-                "file_type": "html",
-                "title": "Example",
-                "content": "# Example\n\nPage content",
-                "chars_shown": 22,
-                "total_chars": 22,
-                "top_chunks": [],
-                "cached": False,
-                "error": None,
-            },
-        ],
-        "meta": {
-            "urls_requested": 1,
-            "urls_succeeded": 1,
-            "urls_failed": 0,
-            "timings_ms": {"total": 5},
-        },
+async def test_url_read_uses_the_same_paged_response_as_evidence():
+    url = "https://example.com/a1"
+    blocks = [f"Block {index} " + "evidence " * 100 for index in range(7)]
+    document = AsyncMock(return_value={
+        "url": url, "status": "ok", "title": "Example", "cached": False,
+        "content": "\n\n".join(blocks),
     })
-
-    with patch(PATCH_EXTRACT_IMPL, extract_mock):
+    with patch(PATCH_FETCH_DOCUMENT, document):
         async with Client(server_app) as client:
-            result = await client.call_tool_mcp(
-                "extract",
-                {"url": "https://example.com/a1"},
-            )
-            payload = result.content[0].text
-            structured = result.structured_content
-
-    assert "https://example.com/a1" in payload
-    assert "Example" in payload
-    assert structured["results"][0]["url"] == "https://example.com/a1"
+            first = await client.call_tool("read", {"target": url})
+            data = first.structured_content
+            second = await client.call_tool("read", {
+                "target": data["resource_uri"], "chunk_start": data["next_chunk_start"],
+            })
+    assert data["url"] == url
+    assert data["chunks_returned"] == data["next_chunk_start"] == 3
+    assert "Block 3" not in data["content"]
+    assert len(data["content"]) < 3000
+    assert "Block 3" in second.structured_content["content"]
+    assert "chunks" not in data
+    document.assert_awaited_once()
 
 
 @pytest.mark.asyncio

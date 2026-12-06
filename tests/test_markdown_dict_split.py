@@ -7,6 +7,9 @@ import pytest
 
 from tests.conftest import URLS_A, make_search_results, server_module
 
+
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
 PATCH_SEARCH = "web_search_mcp.tools.search._search"
 PATCH_SCRAPE = "web_search_mcp.storage.pages._scrape"
 PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
@@ -220,7 +223,8 @@ async def test_extract_markdown_does_not_leak_metadata_fields():
     })
 
     with patch(PATCH_EXTRACT_URL_DOCUMENT, extract_mock):
-        markdown = await server_module.extract.fn("https://example.com/a")
+        payload = await server_module.extract_impl(urls=["https://example.com/a"])
+        markdown = server_module._format_extract_results(payload)
 
     for field in _LEAKY_FIELDS:
         assert f"{field}:" not in markdown, (
@@ -236,8 +240,7 @@ async def test_extract_markdown_does_not_leak_metadata_fields():
 @pytest.mark.asyncio
 async def test_map_markdown_does_not_leak_metadata_fields():
     discover_mock = AsyncMock(return_value={
-        "status": "ok",
-        "url": "https://docs.example.com",
+        "visited": True,
         "title": "Docs",
         "links": [
             {
@@ -249,10 +252,13 @@ async def test_map_markdown_does_not_leak_metadata_fields():
         ],
     })
 
-    with patch("web_search_mcp.crawling.operations._discover_page_links", discover_mock):
-        markdown = await server_module.map.fn(
-            "https://docs.example.com", max_urls=5,
-        )
+    with (
+        patch("web_search_mcp.discovery.sites.site_policy", AsyncMock(return_value={})),
+        patch("web_search_mcp.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
+        patch("web_search_mcp.discovery.sites.navigation", discover_mock),
+    ):
+        response = await server_module.map.fn("https://docs.example.com")
+    markdown = response.content[0].text
 
     for field in _LEAKY_FIELDS + ["link_type", "discovered_from", "domain"]:
         assert f"{field}:" not in markdown, (
@@ -275,10 +281,15 @@ async def test_crawl_markdown_does_not_leak_metadata_fields():
         },
     ])
 
-    with patch("web_search_mcp.tools.map._deep_crawl", deep_crawl_mock):
-        markdown = await server_module.crawl.fn(
-            "https://docs.example.com", max_urls=1,
-        )
+    with (
+        patch("web_search_mcp.discovery.sites.site_policy", AsyncMock(return_value={})),
+        patch("web_search_mcp.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
+        patch("web_search_mcp.discovery.sites.navigation", AsyncMock(
+            return_value={"title": "Home", "links": [], "visited": True},
+        )),
+    ):
+        response = await server_module.crawl_impl("https://docs.example.com", max_urls=1)
+        markdown = server_module._format_crawl_results(response)
 
     for field in _LEAKY_FIELDS:
         assert f"{field}:" not in markdown, (

@@ -39,13 +39,9 @@ setup:
 up: setup
     {{ compose }} up -d --build
 
-# Start the stack with the CPU-only LFM2.5 Q8 preprocessing sidecar.
-up-lfm: setup
-    COMPOSE_PROFILES=lfm ENABLE_LFM_PREPROCESSING=1 {{ compose }} up -d --build
-
 # Start a candidate MCP beside production on port 18002 with isolated Valkey DBs.
 canary-up: setup
-    COMPOSE_PROFILES=canary {{ compose }} up -d --build web-search-mcp-canary
+    {{ compose }} --profile canary up -d --build web-search-mcp-canary
 
 # Stop the canary without changing production services or shared volumes.
 canary-stop:
@@ -84,10 +80,6 @@ restart:
 health:
     @curl -fsS "http://localhost:${MCP_HOST_PORT:-8002}/ready" && echo
 
-# Check the internal LFM sidecar from the MCP container.
-lfm-health:
-    {{ compose }} exec -T web-search-mcp python -c "import urllib.request; print(urllib.request.urlopen('http://lfm:8080/health', timeout=5).read().decode())"
-
 # Check the candidate MCP's readiness endpoint.
 canary-health:
     @curl -fsS "http://localhost:${MCP_CANARY_HOST_PORT:-18002}/ready" && echo
@@ -100,19 +92,14 @@ test: setup-python
 test-target target: setup-python
     .venv/bin/pytest -q "{{ target }}"
 
-# Probe the optional OpenAI-compatible preprocessing endpoint. LFM_API_KEY is
-# inherited from `.env` when required by the backend.
-lfm-smoke endpoint model="LFM2.5-2.6B-Q8_0.gguf": setup-python
-    PYTHONPATH=src .venv/bin/python scripts/lfm_smoke.py --base-url "{{ endpoint }}" --model "{{ model }}"
-
 # Let an OpenAI-compatible production model discover and call the canary MCP.
 # Configure AGENT_LLM_BASE_URL, AGENT_LLM_MODEL, and optionally AGENT_LLM_API_KEY.
 canary-agent-smoke *args: setup-python
     PYTHONPATH=src .venv/bin/python scripts/llama_mcp_smoke.py --mcp-url "http://localhost:${MCP_CANARY_HOST_PORT:-18002}/mcp" {{ args }}
 
 # Run the benchmark query set and write a JSONL run under eval/runs/.
-eval: setup-python
-    .venv/bin/python eval/run_eval.py
+eval *args: setup-python
+    .venv/bin/python eval/run_eval.py {{ args }}
 
 # Score a saved eval run, e.g. `just eval-score eval/runs/20260420T000000Z.jsonl`.
 eval-score run_file: setup-python

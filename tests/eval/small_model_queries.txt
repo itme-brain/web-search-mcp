@@ -1,5 +1,5 @@
 # Small-model tool-use smoke cases
-# Expected: search first, extract only for more context, map/crawl only for one-site exploration.
+# Expected: search first, read for detail, and map for one-site exploration.
 
 current Python pathlib Path.walk docs
 which projects used reposurgeon for SVN to Git migration

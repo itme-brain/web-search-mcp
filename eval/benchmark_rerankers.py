@@ -109,6 +109,7 @@ def run_eval_for_spec(
     eval_cmd = [
         python,
         str(ROOT / "eval" / "run_eval.py"),
+        "--in-process",
         "--queries",
         str(queries),
         "--output",

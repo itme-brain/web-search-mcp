@@ -4,10 +4,9 @@ The canary is a second MCP container in the existing Compose project. It is
 disabled unless the `canary` profile is selected and publishes port 18002 by
 default. Production remains on port 8002.
 
-The candidate reuses production SearXNG and Crawl4AI because those services are
-stateless upstream adapters. It uses `redis://valkey:6379/2` for retrieval and
-evidence state and database 3 for FastMCP tasks. This keeps canary cache writes,
-stable evidence handles, and task records out of production databases 0 and 1.
+The candidate shares Crawl4AI and any configured SearXNG fallback. It uses
+`redis://valkey:6379/2` for retrieval caches and evidence, isolated from
+production database 0.
 
 `just canary-agent-smoke` connects to the candidate MCP, converts its live input
 schemas to OpenAI function tools, and offers a deliberately small allowlist to

@@ -23,22 +23,8 @@ use_default_settings:
 # SearXNG merges per-engine entries by `name`, so these override the weight
 # field on the default engine definitions inherited above.
 #
-# Philosophy: use multiple independently tested general-web indexes
-# (Bing, Yandex, Fynd) plus the small-web index Wiby and
-# stable vertical APIs (Wikipedia, GitHub, Arxiv). Keep Google in the pool
-# so its occasional successful pages still contribute, but don't rely on it —
-# Google's anti-bot measures can silently suppress scraper results.
-# DuckDuckGo, Startpage, and Mojeek are retained but disabled because their
-# scrape endpoints consistently reject the production host; keeping them active
-# only adds CAPTCHA/access-denied latency and warning noise.
-# SearchMySite is also disabled: its endpoint consistently returns HTTP 403.
-#
-# Brave is intentionally absent: its scrape endpoint (search.brave.com)
-# rate-limits self-hosted SearXNG instances aggressively and persistently
-# (hours per trip). Once suspended its contribution to ranking is zero
-# but SearXNG still pays the timeout cost and emits warning noise. To
-# restore brave, sign up for its paid Search API and configure the
-# engine with a brave_key — the API variant has a real allowance.
+# This configuration is used by the optional searxng Compose profile.
+# Engines with a history of sustained rate limits or access denials stay disabled.
 engines:
   - name: duckduckgo
     disabled: true

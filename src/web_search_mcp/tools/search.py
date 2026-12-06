@@ -1,4 +1,4 @@
-"""Search and research tool implementations.
+"""Search retrieval implementation.
 
 Each returns a structured dict. `@mcp.tool` wrappers in server.py call
 these, then push the result through a formatter in formatters.py to
@@ -9,6 +9,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import re
 import time
 import uuid
 from collections import defaultdict
@@ -23,20 +24,22 @@ from web_search_mcp.common import (
     _diversify_ranked_entries,
     _domain_from_url,
     _filter_results_by_domain,
+    _match_domain,
     _normalize_domains,
     _normalize_time_range,
     _normalize_url,
     _validate_positive_int,
     _validate_query,
+    _validate_urls,
     _warning,
 )
 from web_search_mcp.presentation import models
-from web_search_mcp.preprocessing import lfm
 from web_search_mcp.ranking import evidence
 from web_search_mcp.ranking import intent as intent_module
-from web_search_mcp.ranking import query_expansion
 from web_search_mcp.config import search as search_config
 from web_search_mcp.config import routing
+from web_search_mcp.discovery import federation, sites
+from web_search_mcp.discovery.federation import interleave as _interleave_result_groups
 from web_search_mcp.config import freshness as freshness_config
 from web_search_mcp.storage import semantic
 from web_search_mcp.storage import evidence as evidence_store
@@ -46,6 +49,7 @@ from web_search_mcp.config.settings import (
     MAX_RESULTS,
     MAX_SCRAPE,
     RERANK_MODEL,
+    settings,
     _CHUNK_GAP,
     _MAX_CONTENT_CHARS,
     _MIN_RELEVANCE_SCORE,
@@ -57,25 +61,23 @@ from web_search_mcp.storage.pages import _scrape_cached
 log = logging.getLogger("web-search-mcp")
 
 
-# In-flight SearXNG requests, keyed on the searxng_cache key. Two
-# concurrent searches for the same (query, num_results, time_range,
-# language, pageno, engines) share a single upstream call instead of both
-# cache-missing and both hitting the SearXNG → brave/google/etc. chain.
-# Cleared on completion (success or failure); awaiters of a failed
-# request re-raise and the next caller will retry.
-_searxng_inflight: dict[str, asyncio.Future] = {}
-
-
-def _interleave_result_groups(groups: list[list[dict]]) -> list[dict]:
-    """Merge query variants fairly before applying the candidate budget."""
-    if not groups:
-        return []
-    return [
-        group[position]
-        for position in range(max(map(len, groups), default=0))
-        for group in groups
-        if position < len(group)
-    ]
+_SITE_FILTER = re.compile(r"(?<!\S)site:([a-z0-9][a-z0-9.-]*\.[a-z0-9]+)(?!\S)", re.IGNORECASE)
+def _site_filter(query: str, include_domains: list[str]) -> tuple[str, list[str]]:
+    sites = _normalize_domains(_SITE_FILTER.findall(query), field_name="site")
+    if not sites:
+        return query, include_domains
+    if include_domains:
+        intersections = []
+        for site in sites:
+            for domain in include_domains:
+                if _match_domain(site, [domain]):
+                    intersections.append(site)
+                elif _match_domain(domain, [site]):
+                    intersections.append(domain)
+        sites = intersections
+        if not sites:
+            raise ValueError("site: and include_domains must share at least one domain")
+    return _validate_query(_SITE_FILTER.sub("", query)), list(dict.fromkeys(sites))
 
 
 async def _searxng_cached(
@@ -95,43 +97,13 @@ async def _searxng_cached(
             sort_keys=True,
         ).encode()
     ).hexdigest()
-    cached = await cache_module.searxng_cache.get(key)
-    if cached is not None:
-        if "payload" not in cached:
-            if max_age_seconds is None:
-                return cached
-        else:
-            cached_at = cached.get("cached_at", 0)
-            if max_age_seconds is None or time.time() - cached_at <= max_age_seconds:
-                return cached["payload"]
-    inflight = _searxng_inflight.get(key)
-    if inflight is not None:
-        return await inflight
-    fut: asyncio.Future = asyncio.get_running_loop().create_future()
-    _searxng_inflight[key] = fut
-    try:
-        result = await _search(
-            search_query,
-            num_results=num_results,
-            time_range=time_range,
-            language=language,
-            pageno=pageno,
-            engines=engines,
+    async def load():
+        return await _search(
+            search_query, num_results=num_results, time_range=time_range,
+            language=language, pageno=pageno, engines=engines,
         )
-        await cache_module.searxng_cache.set(key, {
-            "cached_at": int(time.time()),
-            "payload": result,
-        })
-        fut.set_result(result)
-        return result
-    except Exception as exc:
-        fut.set_exception(exc)
-        # The owner raises directly; retrieve the exception even if there are
-        # no concurrent waiters. Existing waiters still receive it normally.
-        fut.exception()
-        raise
-    finally:
-        _searxng_inflight.pop(key, None)
+
+    return await cache_module.searxng_cache.get_or_load(key, load, max_age_seconds=max_age_seconds)
 
 
 async def _coverage_sufficient(
@@ -154,10 +126,8 @@ async def _coverage_sufficient(
 
 async def _collect_search_candidates(
     *,
-    search_queries: list[str],
-    profile: str,
+    search_query: str,
     candidate_budget: int,
-    searx_pages: int,
     time_range: str | None,
     language: str | None,
     include_domains: list[str] | None,
@@ -168,67 +138,46 @@ async def _collect_search_candidates(
     requested_results: int,
     retrieval_steps: list[dict],
 ) -> tuple[list[dict], list, list[dict], bool]:
-    """Route engines explicitly; broaden ordinary searches only when needed."""
+    """Route legacy SearXNG engines in bounded stages."""
     warnings: list[dict] = []
     unresponsive_engines: list = []
-    result_groups: list[list[dict]] = []
-    any_success = False
-    stages = routing.engine_stages(intent_name, profile, time_range=time_range)
-
-    def filtered(items: list[dict]) -> list[dict]:
-        return [
-            r for r in _dedup_results(_filter_results_by_domain(items, include_domains, exclude_domains))
-            if source_quality.matches_source_types(r.get("url", ""), source_types)
-        ]
-
-    for search_query in search_queries:
-        query_results: list[dict] = []
-        stage_results: list[list[dict]] = []
-        # Ordinary searches use one page per stage. Research retains pagination
-        # and query variants with a broader, intent-specific engine pool.
-        requests = (
-            [(stages[0], page) for page in range(1, searx_pages + 1)]
-            if profile == "research" else [(engines, 1) for engines in stages]
-        )
-        for request_index, (engines, pageno) in enumerate(requests):
-            upstream_time_range = time_range if engines == ("bing news",) else None
-            step = {"query": search_query, "engines": list(engines), "page": pageno, "results": 0, "failed": False,
-                    "upstream_time_range": upstream_time_range}
-            retrieval_steps.append(step)
-            try:
-                page = await _searxng_cached(
-                    search_query, num_results=candidate_budget,
-                    time_range=upstream_time_range, language=language, pageno=pageno,
-                    max_age_seconds=freshness_policy.search_max_age_seconds,
-                    engines=engines,
-                )
-            except Exception as exc:
-                step["failed"] = True
-                warnings.append(_warning("search_failed", "searxng", f"{search_query}: {exc}"))
-                continue
-            any_success = True
-            step["results"] = len(page["results"])
-            stage_results.append(page["results"])
-            query_results = (
-                _interleave_result_groups(stage_results) if profile == "search"
-                else [r for group in stage_results for r in group]
+    stages = routing.engine_stages(intent_name, time_range=time_range)
+    groups: list[list[dict]] = []
+    candidates: list[dict] = []
+    for stage, engines in enumerate(stages):
+        upstream_time_range = time_range if engines == ("bing news",) else None
+        step = {
+            "query": search_query, "engines": list(engines), "page": 1, "results": 0,
+            "failed": False, "upstream_time_range": upstream_time_range,
+        }
+        retrieval_steps.append(step)
+        try:
+            page = await _searxng_cached(
+                search_query, num_results=candidate_budget,
+                time_range=upstream_time_range, language=language, pageno=1,
+                max_age_seconds=freshness_policy.search_max_age_seconds,
+                engines=engines,
             )
-            unresponsive_engines.extend(page.get("unresponsive_engines", []))
-            candidates = filtered(query_results)
-            if profile == "search" and not time_range and request_index + 1 < len(requests) and await _coverage_sufficient(
-                search_query, candidates, requested_results,
-                domain_limit=min(2, len(include_domains)) if include_domains else 2,
-            ):
-                break
-        result_groups.append(query_results)
-        if profile != "research":
+        except Exception as exc:
+            step["failed"] = True
+            warnings.append(_warning("search_failed", "searxng", f"{search_query}: {exc}"))
+            continue
+        step["results"] = len(page["results"])
+        groups.append(page["results"])
+        unresponsive_engines.extend(page.get("unresponsive_engines", []))
+        candidates = _dedup_results([
+            result for result in _filter_results_by_domain(
+                _interleave_result_groups(groups), include_domains, exclude_domains,
+            )
+            if source_quality.matches_source_types(result.get("url", ""), source_types)
+        ])
+        if not time_range and stage + 1 < len(stages) and await _coverage_sufficient(
+            search_query, candidates, requested_results,
+            domain_limit=min(2, len(include_domains)) if include_domains else 2,
+        ):
             break
 
-    raw_results = (
-        _interleave_result_groups(result_groups)
-        if profile == "research" else [r for group in result_groups for r in group]
-    )
-    return filtered(raw_results), unresponsive_engines, warnings, not any_success
+    return candidates, unresponsive_engines, warnings, not groups
 
 
 async def _rank_search_candidates(
@@ -273,13 +222,13 @@ def _validated_response(model_cls, response: dict) -> dict:
 
 
 def _empty_search_response(
-    *, request_id: str, query: str, profile: str, time_range: str | None,
+    *, request_id: str, query: str, time_range: str | None,
     include_domains: list[str] | None, exclude_domains: list[str] | None,
     num_results: int, scrape_budget: int, max_passages: int,
     max_chars_per_result: int, search_queries: list[str],
     source_types: list[str] | None, degraded: bool, warnings: list[dict],
     timings_ms: dict, started: float, intent_name: str,
-    preprocessing: dict, retrieval_steps: list[dict],
+    search_backend: str, retrieval_steps: list[dict],
 ) -> dict:
     return {
         "query": query,
@@ -289,11 +238,9 @@ def _empty_search_response(
         "results": [],
         "meta": {
             "request_id": request_id,
-            "profile": profile,
+            "profile": "search",
             "intent": intent_name,
             "date_filter": freshness_config.filter_dated_entries([], time_range)[1] if time_range else None,
-            "overview": [],
-            "gaps": ["No supporting sources found."] if profile == "research" else [],
             "next_actions": ["No results found; broaden the query or remove filters."],
             "num_results_requested": num_results,
             "num_results_returned": 0,
@@ -302,13 +249,12 @@ def _empty_search_response(
             "max_chars_per_result": max_chars_per_result,
             "search_queries": search_queries,
             "source_types": source_types,
-            "search_backend": "searxng",
+            "search_backend": search_backend,
             "retrieval_steps": retrieval_steps,
             "reranker": {"name": RERANK_NAME, "model": RERANK_MODEL},
-            "preprocessing": preprocessing,
             "semantic_hits": 0,
             "degraded": degraded,
-            "warnings": warnings or [_warning("no_results", "searxng", query)],
+            "warnings": warnings or [_warning("no_results", search_backend, query)],
             "timings_ms": {**timings_ms, "total": int((time.monotonic() - started) * 1000)},
         },
     }
@@ -324,26 +270,50 @@ async def _scrape_search_entries(
     target = min(scrape_budget, len(results))
     attempt_limit = min(len(results), MAX_SCRAPE, max(target * 2, target + 2))
     scraped: dict[int, dict] = {}
+    failed_fetches: dict[str, int] = defaultdict(int)
+    attempted_fetches: dict[str, int] = defaultdict(int)
     accepted = 0
     warnings: list[dict] = []
-    while accepted < target and len(scraped) < attempt_limit:
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + min(settings.search_fetch_timeout, settings.request_timeout)
+
+    async def scrape_candidate(result: dict) -> dict:
+        async with asyncio.timeout_at(deadline):
+            if result.get("provider"):
+                try:
+                    async with asyncio.timeout(1):
+                        await asyncio.to_thread(_validate_urls, [result["url"]], maximum=1)
+                except (ValueError, TimeoutError):
+                    return {"content": None, "metadata": {"diagnostic": "unsafe_or_unresolved_url"}}
+            if result.get("provider") == sites.SiteDirectory.name:
+                return await _scrape_cached(
+                    result["url"], cache_module.page_cache,
+                    max_age_seconds=freshness_policy.page_max_age_seconds, fetch_page=sites.scrape_site_page,
+                )
+            return await _scrape_cached(
+                result["url"], cache_module.page_cache,
+                max_age_seconds=freshness_policy.page_max_age_seconds,
+            )
+
+    while accepted < target and len(scraped) < attempt_limit and clock() < deadline:
         # Probe two pages first; then fetch only the remaining deficit.
         remaining = target - accepted
         batch_size = min(remaining, 2 if not scraped else remaining, attempt_limit - len(scraped))
         start = len(scraped)
         batch = await asyncio.gather(*[
-            _scrape_cached(
-                r["url"], cache_module.page_cache,
-                max_age_seconds=freshness_policy.page_max_age_seconds,
-            ) for r in results[start:start + batch_size]
+            scrape_candidate(result) for result in results[start:start + batch_size]
         ], return_exceptions=True)
         for idx, scrape in enumerate(batch, start=start):
             if isinstance(scrape, BaseException):
                 if isinstance(scrape, asyncio.CancelledError):
                     raise scrape
-                scrape = {"content": None, "metadata": {"diagnostic": "fetch_failed"}}
+                diagnostic = "fetch_timeout" if isinstance(scrape, TimeoutError) else "fetch_failed"
+                scrape = {"content": None, "metadata": {"diagnostic": diagnostic}}
             scraped[idx] = scrape
             usable = bool(scrape.get("content"))
+            fetcher = "site" if results[idx].get("provider") == sites.SiteDirectory.name else "crawl4ai"
+            attempted_fetches[fetcher] += 1
+            failed_fetches[fetcher] += not usable
             if usable and time_range:
                 source_date = results[idx].get("publishedDate") or results[idx].get("published_date")
                 metadata = scrape.get("metadata") or {}
@@ -353,11 +323,11 @@ async def _scrape_search_entries(
             accepted += usable
             diagnostic = (scrape.get("metadata") or {}).get("diagnostic")
             if diagnostic:
-                warnings.append(_warning("content_rejected", "crawl4ai", f"{results[idx]['url']}: {diagnostic}"))
+                warnings.append(_warning("content_rejected", fetcher, f"{results[idx]['url']}: {diagnostic}"))
     to_scrape = len(scraped)
-    scrape_failures = sum(not s.get("content") for s in scraped.values())
-    if scrape_failures:
-        warnings.append(_warning("scrape_failed", "crawl4ai", f"{scrape_failures} of {to_scrape} pages failed"))
+    for fetcher, failures in failed_fetches.items():
+        if failures:
+            warnings.append(_warning("scrape_failed", fetcher, f"{failures} of {attempted_fetches[fetcher]} pages failed"))
 
     entries: list[dict] = []
     for i, result in enumerate(results):
@@ -376,6 +346,7 @@ async def _scrape_search_entries(
             "full_content": content,
             "scraped": raw is not None,
             "metadata": metadata,
+            **({"provider": result["provider"]} if result.get("provider") else {}),
         })
     persisted = await asyncio.gather(*[
         evidence_store.persist_document(
@@ -505,11 +476,16 @@ async def _rank_search_entries(
             all_chunks.append(chunk)
             chunk_to_entry.append(i)
     all_chunks, chunk_to_entry = _dedup_chunks(all_chunks, chunk_to_entry)
+    documents = [
+        f"{entries[index]['title']}\n{chunk}"
+        if entries[index].get("provider") and not entries[index]["scraped"] else chunk
+        for chunk, index in zip(all_chunks, chunk_to_entry)
+    ]
 
     rerank_failed = False
     degraded = False
     try:
-        scored = await _rerank_scored(query, all_chunks)
+        scored = await _rerank_scored(query, documents)
     except Exception as exc:
         log.warning("rerank failed query=%r err=%s", query, exc)
         warnings.append(_warning("rerank_failed", RERANK_NAME, str(exc)))
@@ -556,17 +532,12 @@ async def _rank_search_entries(
 
 async def _build_structured_search_results(
     *, ranked_entry_idxs: list[int], entries: list[dict], entry_chunks: dict[int, list[tuple[str, float]]],
-    results: list[dict], profile: str = "search",
 ) -> tuple[list[dict], list[str]]:
     ranked_normalized = [_normalize_url(entries[eidx]["url"]) for eidx in ranked_entry_idxs]
     seen_flags = await asyncio.gather(*(cache_module.seen_urls.contains(u) for u in ranked_normalized))
     structured_results: list[dict] = []
-    for rank, (eidx, normalized_url, seen_recently) in enumerate(zip(ranked_entry_idxs, ranked_normalized, seen_flags), 1):
+    for rank, (eidx, seen_recently) in enumerate(zip(ranked_entry_idxs, seen_flags), 1):
         top = entry_chunks.get(eidx, [])
-        if profile == "research" and not top:
-            continue
-        if profile == "research" and entries[eidx].get("scraped") is False and rank > 3:
-            continue
         entry = entries[eidx]
         url = entry["url"]
         structured = {
@@ -580,6 +551,8 @@ async def _build_structured_search_results(
             "seen_recently": seen_recently,
             "retrieval_source": entry.get("retrieval_source", "live_search"),
         }
+        if entry.get("provider"):
+            structured["provider"] = entry["provider"]
         if not top:
             structured["content"] = entry["content"]
         if entry.get("scraped") is False:
@@ -632,9 +605,9 @@ async def _persist_search_memory(
 async def search_impl(
     query: str,
     num_results: int = 5,
-    profile: str = "search",
     max_passages: int | None = None,
     max_chars_per_result: int | None = None,
+    scrape_limit: int | None = None,
     source_types: list[str] | None = None,
     time_range: str | None = None,
     language: str | None = "en",
@@ -643,100 +616,76 @@ async def search_impl(
 ) -> dict:
     """Search the web, scrape top results, and return structured JSON ranked by relevance.
 
-    Pipeline: staged SearXNG search -> candidate rerank -> selective scrape ->
+    Pipeline: federated discovery -> candidate rerank -> selective scrape ->
     chunk rerank -> formatted evidence. Scraped pages are split into paragraphs
     and reranked at the chunk level, so only query-relevant excerpts are returned.
 
     Candidate retrieval is intentionally broader than `num_results`; scraping
-    remains bounded by the profile and MAX_SCRAPE. Results are backed by shared
+    remains bounded by the requested result count and MAX_SCRAPE. Results are backed by shared
     Valkey caches across requests.
     """
     query = _validate_query(query)
     request_id = uuid.uuid4().hex
     num_results = _validate_positive_int("num_results", num_results, maximum=MAX_RESULTS)
-    profile = search_config.normalize_profile(profile)
     time_range = _normalize_time_range(time_range)
     freshness_policy = freshness_config.policy_for(time_range)
     language = _coerce_optional_str(language)
     include_domains = _normalize_domains(include_domains, field_name="include_domains")
     exclude_domains = _normalize_domains(exclude_domains, field_name="exclude_domains")
+    discovery_query, include_domains = _site_filter(query, include_domains)
     source_types = source_quality.normalize_source_types(source_types)
-    searx_pages, scrape_budget, default_passages = search_config.profile_budget(profile, num_results)
-    max_passages = search_config.validate_optional_positive_int("max_passages", max_passages, maximum=8) or default_passages
-    default_chars = search_config.default_chars_per_result(profile)
+    scrape_budget = min(num_results, MAX_SCRAPE)
+    if scrape_limit is not None:
+        scrape_budget = min(scrape_budget, scrape_limit)
+    max_passages = search_config.validate_optional_positive_int("max_passages", max_passages, maximum=8) or 2
     max_chars_per_result = search_config.validate_optional_positive_int(
         "max_chars_per_result", max_chars_per_result, maximum=8000
-    ) or default_chars
+    ) or 1800
     started = time.monotonic()
     warnings: list[dict] = []
     degraded = False
     timings_ms = {
-        "preprocessing": 0, "search": 0, "candidate_rerank": 0,
+        "search": 0, "candidate_rerank": 0,
         "scrape": 0, "semantic": 0, "rerank": 0, "total": 0,
     }
     semantic_hits = 0
     date_filter = None
-    intent_profile = intent_module.classify(query, time_range=time_range)
-    search_queries = query_expansion.search_queries(query, profile, intent_profile.name)
-    preprocessing = {**lfm.status(), "planning_used": False, "digest_used": False}
-    if profile == "research":
-        preprocessing_started = time.monotonic()
-        plan = await lfm.plan_query(query, intent_profile, search_queries)
-        timings_ms["preprocessing"] = int((time.monotonic() - preprocessing_started) * 1000)
-        intent_profile = plan.intent
-        search_queries = plan.queries
-        preprocessing["planning_used"] = plan.used
-        if plan.error:
-            warnings.append(_warning("lfm_preprocessing_failed", "lfm", plan.error))
-    candidate_budget = search_config.candidate_budget(profile, num_results)
+    intent_profile = intent_module.classify(discovery_query, time_range=time_range)
+    search_queries = [discovery_query]
+    candidate_budget = search_config.candidate_budget(num_results)
+    search_backend = settings.search_mode
 
-    # --- search (profile-aware multi-page retrieval) ---
     search_started = time.monotonic()
     retrieval_steps: list[dict] = []
-    results, unresponsive_engines, search_warnings, search_degraded = await _collect_search_candidates(
-        search_queries=search_queries,
-        profile=profile,
-        candidate_budget=candidate_budget,
-        searx_pages=searx_pages,
-        time_range=time_range,
-        language=language,
-        include_domains=include_domains,
-        exclude_domains=exclude_domains,
-        source_types=source_types,
-        freshness_policy=freshness_policy,
-        intent_name=intent_profile.name, requested_results=num_results,
-        retrieval_steps=retrieval_steps,
-    )
+    unresponsive_engines: list = []
+    if search_backend == "searxng":
+        results, unresponsive_engines, search_warnings, search_degraded = await _collect_search_candidates(
+            search_query=query, candidate_budget=candidate_budget,
+            time_range=time_range, language=language,
+            include_domains=include_domains, exclude_domains=exclude_domains, source_types=source_types,
+            freshness_policy=freshness_policy, intent_name=intent_profile.name,
+            requested_results=num_results, retrieval_steps=retrieval_steps,
+        )
+    else:
+        results, retrieval_steps, search_warnings, search_degraded = await federation.collect(
+            discovery_query, intent=intent_profile.name,
+            language=language, time_range=time_range, include_domains=include_domains,
+            exclude_domains=exclude_domains, source_types=source_types, candidate_budget=candidate_budget,
+            requested=num_results, max_age=freshness_policy.search_max_age_seconds,
+        )
     warnings.extend(search_warnings)
     degraded = degraded or search_degraded
     results = results[:candidate_budget]
 
-    # Surface per-engine failures from SearXNG (e.g. "google: CAPTCHA").
-    # Does NOT flip `degraded` — the multi-engine hedge means a single
-    # upstream going down is expected, not a pipeline failure.
     for engine, reason in _dedup_unresponsive_engines(unresponsive_engines):
         detail = f"{engine}: {reason}" if reason else engine
         warnings.append(_warning("engine_unresponsive", "searxng", detail))
 
     timings_ms["search"] = int((time.monotonic() - search_started) * 1000)
-    if not results:
-        response = _empty_search_response(
-            request_id=request_id, query=query, profile=profile, time_range=time_range,
-            include_domains=include_domains, exclude_domains=exclude_domains,
-            num_results=num_results, scrape_budget=scrape_budget,
-            max_passages=max_passages, max_chars_per_result=max_chars_per_result,
-            search_queries=search_queries, source_types=source_types,
-            degraded=degraded, warnings=warnings, timings_ms=timings_ms,
-            started=started, intent_name=intent_profile.name,
-            preprocessing=preprocessing, retrieval_steps=retrieval_steps,
-        )
-        observability.observe_tool_response(profile, response)
-        log.info("request_id=%s query=%r profile=%s results=0 degraded=%s", request_id, query, profile, degraded)
-        return _validated_response(models.SearchResponseModel, response)
 
     candidate_rerank_started = time.monotonic()
     results, candidate_rank_degraded = await _rank_search_candidates(
-        query, results, intent_profile, warnings,
+        discovery_query, results, intent_profile, warnings,
     )
     timings_ms["candidate_rerank"] = int((time.monotonic() - candidate_rerank_started) * 1000)
     degraded = degraded or candidate_rank_degraded
@@ -750,12 +699,27 @@ async def search_impl(
 
     semantic_started = time.monotonic()
     semantic_hits = await _merge_memory_entries(
-        entries=entries, results=results, query=query,
+        entries=entries, results=results, query=discovery_query,
         max_passages=max_passages, source_types=source_types,
         include_domains=include_domains, exclude_domains=exclude_domains,
         freshness_policy=freshness_policy,
     )
     timings_ms["semantic"] = int((time.monotonic() - semantic_started) * 1000)
+
+    if not entries:
+        response = _empty_search_response(
+            request_id=request_id, query=query, time_range=time_range,
+            include_domains=include_domains, exclude_domains=exclude_domains,
+            num_results=num_results, scrape_budget=scrape_budget,
+            max_passages=max_passages, max_chars_per_result=max_chars_per_result,
+            search_queries=search_queries, source_types=source_types,
+            degraded=degraded, warnings=warnings, timings_ms=timings_ms,
+            started=started, intent_name=intent_profile.name,
+            search_backend=search_backend, retrieval_steps=retrieval_steps,
+        )
+        observability.observe_tool_response("search", response)
+        log.info("request_id=%s query=%r results=0 degraded=%s", request_id, query, degraded)
+        return _validated_response(models.SearchResponseModel, response)
 
     if time_range:
         entries, date_filter = freshness_config.filter_dated_entries(entries, time_range)
@@ -769,7 +733,7 @@ async def search_impl(
 
     rerank_started = time.monotonic()
     ranked_entry_idxs, entry_chunks, chunk_count, rank_degraded, _ = await _rank_search_entries(
-        query=query, entries=entries, max_passages=max_passages,
+        query=discovery_query, entries=entries, max_passages=max_passages,
         max_chars_per_result=max_chars_per_result, num_results=num_results,
         warnings=warnings, intent_profile=intent_profile,
     )
@@ -780,37 +744,15 @@ async def search_impl(
         ranked_entry_idxs=ranked_entry_idxs,
         entries=entries,
         entry_chunks=entry_chunks,
-        results=results,
-        profile=profile,
     )
-    # A failed optional fetch is recoverable when other sources fill the
-    # response. Preserve its warning without turning success into a retry hint.
-    if len(structured_results) < num_results and any(
-        w.get("type") in {"search_failed", "scrape_failed"} for w in warnings
+    if len(structured_results) >= num_results and search_degraded:
+        degraded = candidate_rank_degraded or rank_degraded
+    elif len(structured_results) < num_results and any(
+        w.get("type") in {"search_failed", "provider_skipped", "scrape_failed"} for w in warnings
     ):
         degraded = True
 
-    synthesis_results = [
-        result for result in structured_results
-        if source_quality.synthesis_eligible(result)
-    ]
-    if profile == "research" and len(synthesis_results) < len(structured_results):
-        warnings.append(_warning(
-            "weak_sources_excluded_from_overview",
-            "ranking",
-            f"{len(structured_results) - len(synthesis_results)} source(s) remain visible but do not support the overview",
-        ))
-    overview = evidence.research_summary(synthesis_results, warnings) if profile == "research" else []
-    if profile == "research":
-        preprocessing_started = time.monotonic()
-        digest = await lfm.digest_evidence(query, synthesis_results, overview)
-        timings_ms["preprocessing"] += int((time.monotonic() - preprocessing_started) * 1000)
-        overview = digest.overview
-        preprocessing["digest_used"] = digest.used
-        if digest.error:
-            warnings.append(_warning("lfm_preprocessing_failed", "lfm", digest.error))
-    gaps = evidence.research_gaps(structured_results, warnings) if profile == "research" else []
-    next_actions = evidence.next_actions(profile, degraded, structured_results, warnings)
+    next_actions = evidence.next_actions(degraded, structured_results)
 
     response = {
         "query": query,
@@ -820,12 +762,10 @@ async def search_impl(
         "results": structured_results,
         "meta": {
             "request_id": request_id,
-            "profile": profile,
+            "profile": "search",
             "intent": intent_profile.name,
             "candidate_pool_size": len(results),
             "date_filter": date_filter,
-            "overview": overview,
-            "gaps": gaps,
             "next_actions": next_actions,
             "num_results_requested": num_results,
             "num_results_returned": len(structured_results),
@@ -834,10 +774,9 @@ async def search_impl(
             "max_chars_per_result": max_chars_per_result,
             "search_queries": search_queries,
             "source_types": source_types,
-            "search_backend": "searxng",
+            "search_backend": search_backend,
             "retrieval_steps": retrieval_steps,
             "reranker": {"name": RERANK_NAME, "model": RERANK_MODEL},
-            "preprocessing": preprocessing,
             "semantic_hits": semantic_hits,
             "degraded": degraded,
             "warnings": warnings,
@@ -851,26 +790,10 @@ async def search_impl(
     # --- persist to shared cache ---
     await _persist_search_memory(structured_results, new_urls, entries)
 
-    observability.observe_tool_response(profile, response)
+    observability.observe_tool_response("search", response)
     log.info(
-        "request_id=%s query=%r profile=%s chunks=%d pages=%d semantic_hits=%d degraded=%s",
-        request_id, query, profile, chunk_count, len(entries), semantic_hits, degraded,
+        "request_id=%s query=%r chunks=%d pages=%d semantic_hits=%d degraded=%s",
+        request_id, query, chunk_count, len(entries), semantic_hits, degraded,
     )
 
     return _validated_response(models.SearchResponseModel, response)
-
-
-async def research_impl(
-    query: str,
-    num_results: int = 8,
-    time_range: str | None = None,
-    source_types: list[str] | None = None,
-) -> dict:
-    """Broader/slower search profile for hard questions."""
-    return await search_impl(
-        query=query,
-        num_results=num_results,
-        profile="research",
-        time_range=time_range,
-        source_types=source_types,
-    )

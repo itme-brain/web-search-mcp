@@ -10,6 +10,9 @@ from web_search_mcp.tools import search
 from tests.conftest import make_search_results
 
 
+pytestmark = pytest.mark.usefixtures("legacy_discovery")
+
+
 def candidates(count=8, *, host=None):
     return make_search_results([
         f"https://{host or f'source{i}.example'}/article{i}" for i in range(count)
@@ -19,8 +22,8 @@ def candidates(count=8, *, host=None):
 async def collect(**overrides):
     steps = []
     args = dict(
-        search_queries=["test documentation"], profile="search", candidate_budget=12,
-        searx_pages=2, time_range=None, language="en", include_domains=None,
+        search_query="test documentation", candidate_budget=12,
+        time_range=None, language="en", include_domains=None,
         exclude_domains=None, source_types=None, freshness_policy=policy_for(None),
         intent_name="technical_documentation", requested_results=2, retrieval_steps=steps,
     )
@@ -71,16 +74,6 @@ async def test_primary_failure_recovers_through_fallback(monkeypatch):
     assert steps[0]["failed"]
     assert not steps[1]["failed"]
     assert result[2][0]["type"] == "search_failed"
-
-
-@pytest.mark.asyncio
-async def test_research_retains_broad_engines_pages_and_variants(monkeypatch):
-    upstream = AsyncMock(return_value=candidates())
-    monkeypatch.setattr(search, "_search", upstream)
-    _, steps = await collect(profile="research", searx_pages=3, search_queries=["one", "two"])
-    assert upstream.await_count == 6
-    assert {s["page"] for s in steps} == {1, 2, 3}
-    assert all(s["engines"] == ["bing", "yandex", "github", "stackoverflow", "fynd"] for s in steps)
 
 
 @pytest.mark.asyncio
@@ -143,11 +136,11 @@ async def test_successful_fetches_stop_at_target(monkeypatch, target):
     assert attempts == scraped.await_count == target
 
 
-def test_specialist_routes_and_research_have_no_duplicate_engines():
-    assert routing.engine_stages("current_events", "search")[0] == ("bing news", "google news")
-    assert routing.engine_stages("academic_research", "search")[0] == ("bing", "arxiv")
+def test_specialist_routes_have_no_duplicate_engines():
+    assert routing.engine_stages("current_events")[0] == ("bing news", "google news")
+    assert routing.engine_stages("academic_research")[0] == ("bing", "arxiv")
     for intent in ("technical_documentation", "current_events", "academic_research", "factual_lookup", "general_web_research"):
-        engines = routing.engine_stages(intent, "research")[0]
+        engines = [engine for stage in routing.engine_stages(intent) for engine in stage]
         assert len(engines) == len(set(engines))
 
 

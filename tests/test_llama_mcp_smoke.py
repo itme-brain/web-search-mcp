@@ -24,12 +24,14 @@ def test_openai_tools_exposes_only_bounded_canary_surface():
             description="Search",
             input_schema={"type": "object", "properties": {"query": {"type": "string"}}},
         ),
+        SimpleNamespace(name="map", description="Map", input_schema={"type": "object"}),
+        SimpleNamespace(name="read", description="Read", input_schema={"type": "object"}),
         SimpleNamespace(name="extract", description="Extract", input_schema={"type": "object"}),
     ]
 
     converted = llama_mcp_smoke._openai_tools(tools)
 
-    assert [tool["function"]["name"] for tool in converted] == ["search"]
+    assert [tool["function"]["name"] for tool in converted] == ["search", "map", "read"]
     assert converted[0]["function"]["parameters"]["properties"]["query"]["type"] == "string"
 
 

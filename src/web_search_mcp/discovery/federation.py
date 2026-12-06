@@ -1,0 +1,231 @@
+"""Route bounded batches of direct searches and merge partial results."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from dataclasses import replace
+from datetime import datetime, timezone
+
+import httpx
+
+from web_search_mcp.common import (
+    _dedup_results, _domain_from_url, _filter_results_by_domain, _match_domain, _warning,
+)
+from web_search_mcp.config import freshness, routing
+from web_search_mcp.config.settings import settings
+from web_search_mcp.discovery import catalogs, publications
+from web_search_mcp.discovery.provider import Provider, ProviderError, SearchRequest, public_url
+from web_search_mcp.discovery.sites import SiteDirectory
+from web_search_mcp.ranking import source_quality
+from web_search_mcp.search_client import _search
+from web_search_mcp.storage.cache import discovery_cache
+
+
+class SearXNG(Provider):
+    name = "searxng"
+    categories = ()
+    source_types = ()
+    filters = ("language", "time_range")
+    timeout = 3
+    min_interval = 1
+
+    def cache_key(self, request):
+        return (*super().cache_key(request), request.engines)
+
+    async def search(self, client, request):
+        data = await _search(
+            request.query, num_results=request.limit, language=request.language,
+            time_range=request.time_range, engines=request.engines or None,
+        )
+        if data.get("unresponsive_engines") and not data["results"]:
+            raise ProviderError("unavailable", "Fallback engines returned no results")
+        return [
+            result for item in data["results"] if (result := self.result(
+                item.get("url"), item.get("title"), item.get("content"),
+                item.get("publishedDate") or item.get("published_date"),
+            ))
+        ]
+
+
+def _configured_providers() -> tuple[Provider, ...]:
+    providers: list[Provider] = [
+        catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
+        catalogs.PyPI(), catalogs.Npm(), catalogs.Crates(), catalogs.HuggingFace(),
+        publications.Arxiv(), publications.PubMed(), publications.Crossref(),
+        catalogs.WorldBank(),
+    ]
+    if settings.data_gov_api_key:
+        providers.append(catalogs.DataGov())
+    if "@" in settings.search_contact:
+        providers.append(catalogs.EDGAR())
+    feeds = dict.fromkeys(url.strip() for url in settings.search_rss_feeds.split(",") if url.strip())
+    for url in list(feeds)[:7]:
+        if not public_url(url) or not url.startswith("https://"):
+            raise ValueError("SEARCH_RSS_FEEDS must contain public HTTPS feed URLs")
+        providers.append(publications.PublisherFeed(url))
+    providers.append(publications.GDELT())
+    disabled = {name.strip().lower() for name in settings.search_disabled_providers.split(",")}
+    return tuple(provider for provider in providers if provider.name not in disabled)
+
+
+PROVIDERS = _configured_providers()
+FALLBACK = SearXNG()
+
+
+def provider_health() -> dict:
+    active = PROVIDERS if settings.search_mode == "federated" else ()
+    providers = {provider.name: provider.health() for provider in active}
+    if settings.enable_searxng_fallback and settings.search_mode == "federated":
+        providers[FALLBACK.name] = FALLBACK.health()
+    return providers
+
+
+def interleave(groups: list[list[dict]]) -> list[dict]:
+    return [
+        group[position]
+        for position in range(max(map(len, groups), default=0))
+        for group in groups
+        if position < len(group)
+    ]
+
+
+def _domain_eligible(provider: Provider, include: list[str], exclude: list[str]) -> bool:
+    if not provider.domains:
+        return True
+    return any(
+        (not include or _match_domain(domain, include) or any(_match_domain(host, [domain]) for host in include))
+        and not _match_domain(domain, exclude)
+        for domain in provider.domains
+    )
+
+
+def _routes(
+    request: SearchRequest, categories: tuple[routing.Category, ...], *,
+    include: list[str], exclude: list[str],
+) -> list[Provider]:
+    eligible = [
+        provider for provider in PROVIDERS
+        if provider.supports(request) and _domain_eligible(provider, include, exclude)
+        and (not request.source_types or source_quality.matches_kind(provider.source_types, request.source_types))
+    ]
+    preferred = [
+        provider for category in categories for provider in eligible if category in provider.categories
+    ]
+    if include or request.source_types:
+        preferred.extend(provider for provider in eligible if provider.domains)
+
+    if not request.source_types or "web" in request.source_types:
+        scoped = [
+            SiteDirectory(host) for host in include[:2]
+            if re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z0-9-]+", host)
+            and public_url(f"https://{host}/") and not _match_domain(host, exclude)
+            and not any(
+                provider.domains and any(_match_domain(host, [domain]) for domain in provider.domains)
+                for provider in eligible
+            )
+        ]
+        preferred = scoped + preferred
+
+    ordered = list(dict.fromkeys(preferred))
+    if request.cutoff:
+        # Preserve category order for providers with native date filtering or
+        # dated records, but save undated encyclopedias for the second batch.
+        ordered.sort(key=lambda provider: not (provider.dated_results or "time_range" in provider.filters))
+    return ordered
+
+
+async def _dispatch(
+    provider: Provider, request: SearchRequest, *, deadline: float, max_age: int | None,
+) -> tuple[list[dict], dict, dict | None]:
+    clock = asyncio.get_running_loop().time
+    request = replace(request, limit=min(request.limit, provider.max_results))
+    key = hashlib.sha256(json.dumps(provider.cache_key(request)).encode()).hexdigest()
+    step = {"query": request.query, "provider": provider.name, "page": 1, "results": 0, "failed": False}
+    if request.time_range and "time_range" in provider.filters:
+        step["upstream_time_range"] = request.time_range
+
+    async def load():
+        # The cache task owns the connection, including when its first caller
+        # cancels while another caller is waiting for the same response.
+        async with httpx.AsyncClient(follow_redirects=False) as client:
+            return await provider.run(client, request, timeout=max(0, deadline - clock()))
+
+    try:
+        async with asyncio.timeout_at(deadline):
+            payload = await discovery_cache.get_or_load(key, load, max_age_seconds=max_age)
+            results = provider.select(payload["results"], request)
+    except Exception as exc:
+        error = provider.classify_error(exc)
+        step.update(failed=True, error=error.kind)
+        kind = "provider_skipped" if error.kind in {"cooldown", "local_rate_limit"} else "search_failed"
+        return [], step, _warning(kind, provider.name, f"{error.kind}: {error}")
+    step["results"] = len(results)
+    return results, step, None
+
+
+async def collect(
+    query: str, *, intent: str,
+    language: str | None, time_range: str | None, include_domains: list[str],
+    exclude_domains: list[str], source_types: list[str] | None, candidate_budget: int,
+    requested: int, max_age: int | None,
+) -> tuple[list[dict], list[dict], list[dict], bool]:
+    now = datetime.now(timezone.utc)
+    cutoff = freshness.window_cutoff(time_range, now) if time_range else None
+    clock = asyncio.get_running_loop().time
+    deadline = clock() + settings.discovery_timeout
+    categories = routing.provider_categories(query, intent)
+    request = SearchRequest(
+        query=query, limit=min(20, max(requested, (candidate_budget + 2) // 3)),
+        language=language, time_range=time_range, source_types=tuple(source_types or ()), cutoff=cutoff,
+    )
+    ordered = _routes(request, categories, include=include_domains, exclude=exclude_domains)
+    groups: list[list[dict]] = []
+    steps: list[dict] = []
+    warnings: list[dict] = []
+
+    async def run_batch(providers: list[Provider], batch_request: SearchRequest) -> list[dict]:
+        calls = await asyncio.gather(*[
+            _dispatch(provider, batch_request, deadline=deadline, max_age=max_age) for provider in providers
+        ])
+        for results, step, warning in calls:
+            groups.append(results)
+            steps.append(step)
+            if warning:
+                warnings.append(warning)
+        merged = _filter_results_by_domain(interleave(groups), include_domains, exclude_domains)
+        return _dedup_results([
+            result for result in merged if source_quality.matches_source_types(result["url"], source_types)
+        ])
+
+    def underfilled(results: list[dict]) -> bool:
+        if cutoff:
+            results = [
+                result for result in results
+                if (date := freshness.parse_source_date(result.get("publishedDate"))) and cutoff <= date <= now
+            ]
+        return len(results) < requested or (
+            len(categories) > 1 and not include_domains and not source_types
+            and len({_domain_from_url(result["url"]) for result in results}) < 2
+        )
+
+    results = await run_batch(ordered[:3], request)
+    if underfilled(results) and ordered[3:5] and clock() < deadline:
+        results = await run_batch(ordered[3:5], request)
+
+    if settings.enable_searxng_fallback and underfilled(results) and clock() < deadline:
+        engines = routing.fallback_engines(intent, categories[0], dated=bool(cutoff))
+        scoped_query = query
+        if len(include_domains) == 1:
+            scoped_query += f" site:{include_domains[0]}"
+        fallback_request = replace(
+            request, query=scoped_query, engines=engines,
+            time_range=time_range if engines == ("bing news",) else None,
+        )
+        results = await run_batch([FALLBACK], fallback_request)
+
+    if not steps:
+        warnings.append(_warning("no_matching_provider", "federation", "No configured provider supports this scope"))
+    return results[:candidate_budget], steps, warnings, bool(steps) and all(step["failed"] for step in steps)

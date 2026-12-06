@@ -1,22 +1,16 @@
 """Small-model retrieval smoke evaluator.
 
-Runs representative queries directly against search_impl and reports rough
-answerability signals: output size, source types, warnings, and whether any
-research overview was produced. It is intentionally lightweight and does not
-require an LLM judge.
+Reports the size and coverage of first pages returned by the public MCP tool.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
-from pathlib import Path
-import sys
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+from fastmcp import Client
 
-from web_search_mcp.tools.search import search_impl  # noqa: E402
+from run_eval import DEFAULT_MCP_URL, _run_query
 
 QUERIES = [
     "current Python pathlib Path.walk docs",
@@ -29,17 +23,22 @@ QUERIES = [
 
 async def main() -> None:
     rows = []
-    for query in QUERIES:
-        result = await search_impl(query, num_results=5)
-        rendered_chars = sum(len(r.get("content", "")) for r in result.get("results", []))
-        rows.append({
-            "query": query,
-            "results": len(result.get("results", [])),
-            "overview_items": len(result.get("meta", {}).get("overview", [])),
-            "source_types": sorted({r.get("source_type") for r in result.get("results", []) if r.get("source_type")}),
-            "warnings": [w.get("type") for w in result.get("meta", {}).get("warnings", [])],
-            "content_chars": rendered_chars,
-        })
+    async with Client(DEFAULT_MCP_URL) as client:
+        for index, query in enumerate(QUERIES):
+            row = await _run_query(
+                client, {"id": f"small-{index}", "query": query},
+                variant="primary", repetition=1,
+            )
+            payload = row["response"]
+            results = payload.get("results", [])
+            rows.append({
+                "query": query,
+                "results": len(results),
+                "source_types": sorted({item["source_type"] for item in results if item.get("source_type")}),
+                "warnings": [item.get("type") for item in payload.get("meta", {}).get("warnings", [])],
+                "markdown_bytes": row["markdown_bytes"],
+                "error": row["error"],
+            })
     print(json.dumps(rows, indent=2))
 
 

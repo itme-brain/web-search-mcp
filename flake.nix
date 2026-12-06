@@ -1,5 +1,5 @@
 {
-  description = "Fully-FOSS web-search MCP server: SearXNG + Crawl4AI + FlashRank bundled as one docker-compose stack";
+  description = "Fully-FOSS web-search MCP server: federated discovery, Crawl4AI, and Valkey bundled as one Docker Compose stack";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";

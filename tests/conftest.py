@@ -145,3 +145,9 @@ async def _fake_valkey():
         await fake.flushall()
         await fake.aclose()
         cache.set_client(None)
+
+
+@pytest.fixture
+def legacy_discovery(monkeypatch):
+    """Run existing SearXNG compatibility and downstream pipeline fixtures."""
+    monkeypatch.setattr(search_tool.settings, "search_mode", "searxng")

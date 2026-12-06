@@ -7,8 +7,11 @@ additional requirements.
 """
 
 import asyncio
+from email.utils import parsedate_to_datetime
 import logging
+import math
 import os
+import time
 
 import httpx
 
@@ -137,3 +140,17 @@ def wikimedia_api_headers() -> dict[str, str]:
         "Accept-Language": accept_language(),
         "Accept-Encoding": "gzip, deflate, br",
     }
+
+
+def retry_after_seconds(headers) -> float:
+    value = next((v for k, v in headers.items() if k.lower() == "retry-after"), None)
+    if value is None:
+        return 60
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time.time()
+        except (TypeError, ValueError, OverflowError):
+            return 60
+    return max(1, seconds) if math.isfinite(seconds) else 60
