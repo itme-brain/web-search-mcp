@@ -7,9 +7,8 @@ from urllib.parse import urlsplit, urlunsplit
 import uuid
 
 from trawlr import observability
-from trawlr.common import (
-    _domain_from_url, _normalize_glob_patterns, _normalize_url, _validate_positive_int, _warning,
-)
+from trawlr.common import _warning
+from trawlr.http import urls as url_utils
 from trawlr.config.settings import _MAX_MAP_URLS
 from trawlr.crawling.operations import _crawl_url_in_scope
 from trawlr.discovery import sites
@@ -26,7 +25,7 @@ def _parent_path(url: str, known: dict[str, dict], root_url: str) -> str:
     path = parsed.path.rstrip("/")
     while "/" in path and path:
         path = path.rsplit("/", 1)[0]
-        candidate = _normalize_url(urlunsplit((parsed.scheme, parsed.netloc, path, "", "")))
+        candidate = url_utils.normalize_url(urlunsplit((parsed.scheme, parsed.netloc, path, "", "")))
         if candidate in known:
             return known[candidate]["url"]
     return root_url
@@ -41,16 +40,16 @@ async def map_impl(
     """Outline one site or subtree from public navigation and sitemaps."""
     root_url = (await validators.validate_public_urls([url], maximum=1))[0]
     request_id = uuid.uuid4().hex
-    max_urls = _validate_positive_int("max_urls", max_urls, maximum=_MAX_MAP_URLS)
-    include_patterns = _normalize_glob_patterns(include_patterns, field_name="include_patterns")
+    max_urls = validators.validate_positive_int("max_urls", max_urls, maximum=_MAX_MAP_URLS)
+    include_patterns = validators.normalize_glob_patterns(include_patterns, field_name="include_patterns")
     started = time.monotonic()
     warnings: list[dict] = []
     pages_visited = 0
     root = {
-        "url": root_url, "domain": _domain_from_url(root_url), "title": None,
+        "url": root_url, "domain": url_utils.domain_from_url(root_url), "title": None,
         "depth": 0, "discovered_from": None, "link_type": "seed",
     }
-    entries = {_normalize_url(root_url): root}
+    entries = {url_utils.normalize_url(root_url): root}
     limit_reached = False
 
     def add(candidate: str, title: str | None, parent: str):
@@ -59,15 +58,15 @@ async def map_impl(
             candidate, root_url=root_url, same_domain_only=True, include_patterns=include_patterns,
         ):
             return
-        normalized = _normalize_url(candidate)
+        normalized = url_utils.normalize_url(candidate)
         if normalized in entries:
             return
         if len(entries) >= max_urls:
             limit_reached = True
             return
         entries[normalized] = {
-            "url": candidate, "domain": _domain_from_url(candidate), "title": title,
-            "depth": entries[_normalize_url(parent)]["depth"] + 1,
+            "url": candidate, "domain": url_utils.domain_from_url(candidate), "title": title,
+            "depth": entries[url_utils.normalize_url(parent)]["depth"] + 1,
             "discovered_from": parent, "link_type": "internal",
         }
 

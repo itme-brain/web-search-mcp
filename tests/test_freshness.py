@@ -8,7 +8,7 @@ from trawlr.storage.pages import _scrape_cached
 from trawlr.tools.search import search_impl
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 
 def _rank_in_order(_query, documents):
@@ -30,10 +30,10 @@ async def test_time_bounded_search_excludes_unverified_semantic_memory():
         "url": "https://example.com/stale", "title": "Stale", "text": "stale evidence",
     }])
     with (
-        patch("trawlr.tools.search._search", AsyncMock(return_value=search_response)),
+        patch("trawlr.discovery.searxng.search", AsyncMock(return_value=search_response)),
         patch("trawlr.storage.pages._scrape", AsyncMock(return_value=scrape)),
-        patch("trawlr.tools.search._rerank_scored", AsyncMock(side_effect=_rank_in_order)),
-        patch("trawlr.tools.search.semantic.search", semantic_search),
+        patch("trawlr.ranking.service._rerank_scored", AsyncMock(side_effect=_rank_in_order)),
+        patch("trawlr.storage.semantic.search", semantic_search),
     ):
         result = await search_impl("latest release", num_results=1, time_range="day")
 

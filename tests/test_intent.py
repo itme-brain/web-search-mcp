@@ -1,7 +1,7 @@
 from trawlr.config.search import candidate_budget
 from trawlr.ranking.intent import classify
 from trawlr.ranking.terms import query_terms
-from trawlr.tools.search import _interleave_result_groups
+from trawlr.discovery.federation import interleave as _interleave_result_groups
 import pytest
 
 
@@ -9,7 +9,6 @@ def test_time_range_forces_current_events_intent():
     profile = classify("AI model announcements", time_range="month")
 
     assert profile.name == "current_events"
-    assert profile.freshness_sensitive is True
 
 
 @pytest.mark.parametrize("query, expected", [
@@ -20,7 +19,6 @@ def test_time_range_forces_current_events_intent():
 def test_time_range_preserves_topical_intent(query, expected):
     profile = classify(query, time_range="month")
     assert profile.name == expected
-    assert profile.freshness_sensitive
 
 
 def test_comparison_intent_precedes_product_keywords():

@@ -7,7 +7,8 @@ import re
 import time
 from urllib.parse import urlparse
 
-from trawlr.common import _chunk_text, _normalize_url
+from trawlr.extraction import text_utils
+from trawlr.http import urls as url_utils
 from trawlr.storage import cache
 
 SCHEMA_VERSION = 1
@@ -37,13 +38,13 @@ async def persist_document(
     chunks: list[str] | None = None,
 ) -> dict:
     """Persist a complete cleaned document and its stable chunks."""
-    normalized_url = _normalize_url(url)
+    normalized_url = url_utils.normalize_url(url)
     content_hash = _digest(content)
     document_id = _digest(f"{SCHEMA_VERSION}\n{normalized_url}\n{content_hash}")
     retrieved_at = int(time.time())
     chunk_specs: list[dict] = []
     chunk_records = []
-    for index, text in enumerate(chunks if chunks is not None else _chunk_text(content)):
+    for index, text in enumerate(chunks if chunks is not None else text_utils.chunk_text(content)):
         chunk_id = _digest(f"{document_id}\n{index}\n{_digest(text)}")
         spec = {"id": chunk_id, "index": index, "uri": chunk_uri(chunk_id)}
         chunk_specs.append(spec)

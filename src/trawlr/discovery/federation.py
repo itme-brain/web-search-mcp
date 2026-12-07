@@ -11,16 +11,16 @@ from datetime import datetime, timezone
 
 import httpx
 
-from trawlr.common import (
-    _dedup_results, _domain_from_url, _filter_results_by_domain, _match_domain, _warning,
-)
+from trawlr.common import _dedup_results, _filter_results_by_domain, _warning
+from trawlr.http import urls as url_utils
+from trawlr.http import validators
 from trawlr.config import freshness, routing
 from trawlr.config.settings import settings
 from trawlr.discovery import catalogs, publications, references
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, public_url
 from trawlr.discovery.sites import SiteDirectory
 from trawlr.ranking import source_quality
-from trawlr.search_client import _search
+from trawlr.discovery import searxng
 from trawlr.storage.cache import discovery_cache
 
 
@@ -36,7 +36,7 @@ class SearXNG(Provider):
         return (*super().cache_key(request), request.engines)
 
     async def search(self, client, request):
-        data = await _search(
+        data = await searxng.search(
             request.query, num_results=request.limit, language=request.language,
             time_range=request.time_range, engines=request.engines or None,
         )
@@ -96,8 +96,8 @@ def _domain_eligible(provider: Provider, include: list[str], exclude: list[str])
     if not provider.domains:
         return True
     return any(
-        (not include or _match_domain(domain, include) or any(_match_domain(host, [domain]) for host in include))
-        and not _match_domain(domain, exclude)
+        (not include or validators.match_domain(domain, include) or any(validators.match_domain(host, [domain]) for host in include))
+        and not validators.match_domain(domain, exclude)
         for domain in provider.domains
     )
 
@@ -125,10 +125,10 @@ def _routes(
         scoped = [
             SiteDirectory(host) for host in include[:2]
             if re.fullmatch(r"(?:[a-z0-9-]+\.)+[a-z0-9-]+", host)
-            and public_url(f"https://{host}/") and not _match_domain(host, exclude)
+            and public_url(f"https://{host}/") and not validators.match_domain(host, exclude)
             and not any(
                 not isinstance(provider, references.ReferenceDocs)
-                and provider.domains and any(_match_domain(host, [domain]) for domain in provider.domains)
+                and provider.domains and any(validators.match_domain(host, [domain]) for domain in provider.domains)
                 for provider in eligible
             )
         ]
@@ -227,7 +227,7 @@ async def collect(
             ]
         return len(results) < requested or (
             (headlines or len(categories) > 1) and not include_domains and not source_types
-            and len({_domain_from_url(result["url"]) for result in results}) < 2
+            and len({url_utils.domain_from_url(result["url"]) for result in results}) < 2
         )
 
     # Roundups need a cross-section of publishers even when one feed can fill the page.

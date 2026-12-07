@@ -44,7 +44,7 @@ class FakeSearchClient:
         if command == "FT.SEARCH":
             return [
                 1,
-                "ws:semantic:chunk:abc",
+                "trawlr:semantic:chunk:abc",
                 [
                     "id", "abc",
                     "url", "https://example.com/doc",

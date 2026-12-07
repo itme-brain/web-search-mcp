@@ -188,31 +188,3 @@ class TestTableSeparatorStrip:
     def test_preserves_horizontal_rules(self):
         text = "heading\n\n---\n\nbody"
         assert server_module._strip_table_separator_rows(text) == text
-
-
-class TestA11yLinkCleanup:
-    def test_strips_skip_to_content_labels(self):
-        result = {
-            "links": {
-                "internal": [
-                    {"href": "/docs", "title": "Skip to main content", "text": "Skip to main content"},
-                    {"href": "/api", "title": "API Reference", "text": "API"},
-                ],
-                "external": [],
-            },
-        }
-        links = server_module._extract_crawl_links(result, "https://example.com")
-        assert len(links) == 2
-        assert links[0]["title"] is None
-        assert links[0]["text"] is None
-        assert links[0]["url"] == "https://example.com/docs"
-        assert links[1]["title"] == "API Reference"
-
-    def test_strips_variants(self):
-        for label in ("skip navigation", "JUMP TO CONTENT", "Skip to main"):
-            assert server_module._clean_link_label(label) is None
-
-    def test_keeps_meaningful_text(self):
-        assert server_module._clean_link_label("Getting Started") == "Getting Started"
-        assert server_module._clean_link_label("  ") is None
-        assert server_module._clean_link_label(None) is None

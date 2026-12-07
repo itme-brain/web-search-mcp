@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Literal
 
 IntentName = Literal[
@@ -17,7 +17,6 @@ class IntentProfile:
 
     name: IntentName
     preferred_source_types: tuple[str, ...]
-    freshness_sensitive: bool = False
 
 
 _CURRENT_TERMS = frozenset({
@@ -43,7 +42,7 @@ _PROFILES: dict[IntentName, IntentProfile] = {
     "technical_documentation": IntentProfile(
         "technical_documentation", ("official_docs", "repo", "issue_tracker", "qa")
     ),
-    "current_events": IntentProfile("current_events", ("web", "blog"), freshness_sensitive=True),
+    "current_events": IntentProfile("current_events", ("web", "blog")),
     "academic_research": IntentProfile("academic_research", ("pdf", "official_docs", "web")),
     "product_research": IntentProfile("product_research", ("official_docs", "web", "blog")),
     "factual_lookup": IntentProfile("factual_lookup", ("official_docs", "web")),
@@ -76,10 +75,8 @@ def _classify_query(query: str) -> IntentProfile:
 def classify(query: str, *, time_range: str | None = None) -> IntentProfile:
     """Preserve topical intent when a caller adds a freshness constraint."""
     profile = _classify_query(query)
-    if time_range:
-        if profile.name == "general_web_research":
-            profile = _PROFILES["current_events"]
-        return replace(profile, freshness_sensitive=True)
+    if time_range and profile.name == "general_web_research":
+        return _PROFILES["current_events"]
     return profile
 
 

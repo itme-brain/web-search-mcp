@@ -6,11 +6,11 @@ from fastmcp import Client
 from tests.conftest import URLS_A, make_search_results, server_app, server_module
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
-PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_FETCH_DOCUMENT = "trawlr.extraction.documents.fetch_document"
-PATCH_RERANK = "trawlr.tools.search._rerank_scored"
+PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -49,7 +49,7 @@ async def test_search_validates_time_range():
 
 @pytest.mark.asyncio
 async def test_search_validates_num_results():
-    with pytest.raises(ValueError, match="num_results must be <= 10"):
+    with pytest.raises(ValueError, match="num_results must be <= 20"):
         await server_module.search_impl("test query", num_results=50)
 
 
@@ -60,16 +60,16 @@ async def test_search_validates_domain_filters():
 
 
 @pytest.mark.asyncio
-async def test_extract_rejects_private_ip_urls():
+async def test_read_rejects_private_ip_urls():
     with pytest.raises(ValueError, match="private or reserved target"):
-        await server_module.extract_impl(urls=["http://127.0.0.1/admin"])
+        await server_module.read_url_impl("http://127.0.0.1/admin")
 
 
 @pytest.mark.asyncio
-async def test_extract_rejects_hostnames_that_resolve_private(fake_dns):
+async def test_read_rejects_hostnames_that_resolve_private(fake_dns):
     fake_dns["internal.example.test"] = "10.0.0.8"
     with pytest.raises(ValueError, match="private or reserved target"):
-        await server_module.extract_impl(urls=["http://internal.example.test/secret"])
+        await server_module.read_url_impl("http://internal.example.test/secret")
 
 
 @pytest.mark.asyncio

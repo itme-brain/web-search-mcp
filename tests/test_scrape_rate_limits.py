@@ -9,8 +9,8 @@ from fastmcp import Client
 from trawlr.crawling import operations
 from trawlr.extraction import documents
 from trawlr.storage import cache, pages
-from trawlr.tools import search as search_tool
 from tests.conftest import server_app
+from trawlr.discovery import searxng
 
 
 @pytest.fixture(autouse=True)
@@ -115,8 +115,8 @@ async def test_extract_preserves_rate_limit_details(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(monkeypatch, legacy_discovery):
-    monkeypatch.setattr(search_tool, "_search", AsyncMock(return_value={
+async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(monkeypatch, searxng_mode):
+    monkeypatch.setattr(searxng, "search", AsyncMock(return_value={
         "results": [{"url": "https://limited.example/article", "title": "Article",
                      "content": "Useful article snippet about Python asyncio semaphores."}],
         "unresponsive_engines": [],

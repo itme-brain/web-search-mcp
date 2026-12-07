@@ -19,7 +19,8 @@ from typing import Any
 from redis.exceptions import ResponseError
 
 from trawlr.storage import cache
-from trawlr.common import _chunk_text, _domain_from_url, _normalize_url
+from trawlr.extraction import text_utils
+from trawlr.http import urls as url_utils
 
 log = logging.getLogger("trawlr")
 
@@ -41,8 +42,8 @@ _MODEL_KEY = hashlib.sha256(
         _INDEX_LAYOUT_VERSION, MODEL_NAME, QUERY_PREFIX, PASSAGE_PREFIX,
     ]).encode()
 ).hexdigest()[:12]
-_KEY_PREFIX = f"ws:semantic:{_MODEL_KEY}:chunk:"
-_INDEX_NAME = f"ws:semantic:idx:{_MODEL_KEY}"
+_KEY_PREFIX = f"trawlr:semantic:{_MODEL_KEY}:chunk:"
+_INDEX_NAME = f"trawlr:semantic:idx:{_MODEL_KEY}"
 _MODEL: Any | None = None
 _MODEL_LOCK: asyncio.Lock | None = None
 _INDEX_READY = False
@@ -90,7 +91,7 @@ async def _embed(texts: list[str], *, is_query: bool = False):
 
 
 def _chunk_id(url: str, text: str) -> str:
-    return hashlib.sha256(f"{_normalize_url(url)}\n{text}".encode()).hexdigest()
+    return hashlib.sha256(f"{url_utils.normalize_url(url)}\n{text}".encode()).hexdigest()
 
 
 def _vector_blob(vector: Any) -> bytes:
@@ -181,7 +182,7 @@ async def index_page(url: str, title: str, content: str, metadata: dict | None =
     """Embed and store chunks for one page. No-op unless enabled."""
     if not ENABLED or not content:
         return
-    chunks = _chunk_text(content)[:MAX_CHUNKS_PER_PAGE]
+    chunks = text_utils.chunk_text(content)[:MAX_CHUNKS_PER_PAGE]
     if not chunks:
         return
     if cache.SEMANTIC_INDEX_TTL_S == 0:
@@ -192,8 +193,8 @@ async def index_page(url: str, title: str, content: str, metadata: dict | None =
     if not await _ensure_index(int(vectors.shape[1])):
         return
     client = cache._get_client()  # internal service module; intentional shared Valkey connection
-    normalized = _normalize_url(url)
-    domain = _domain_from_url(url)
+    normalized = url_utils.normalize_url(url)
+    domain = url_utils.domain_from_url(url)
     pipe = client.pipeline()
     now = int(time.time())
     for idx, (chunk, vector) in enumerate(zip(chunks, vectors)):

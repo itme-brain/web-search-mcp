@@ -3,13 +3,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from tests.conftest import URLS_A, make_search_results, server_module
+from trawlr.discovery import searxng
+from trawlr.http import validators
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
-PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages._scrape"
-PATCH_RERANK = "trawlr.tools.search._rerank_scored"
+PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -17,7 +19,7 @@ def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float
 
 
 # ---------------------------------------------------------------------------
-# _search() threads minimal params to SearXNG
+# searxng.search() threads minimal params to SearXNG
 # ---------------------------------------------------------------------------
 
 
@@ -33,7 +35,7 @@ async def test_search_passes_time_range_and_pageno_to_searxng():
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
     with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
-        await server_module._search("test", num_results=5, time_range="week", pageno=2)
+        await searxng.search("test", num_results=5, time_range="week", pageno=2)
 
     call_kwargs = mock_client.get.call_args
     params = call_kwargs[1]["params"] if "params" in call_kwargs[1] else call_kwargs[0][1]
@@ -251,7 +253,7 @@ async def test_search_omits_metadata_when_empty():
 def test_normalize_time_range_strips_json_quoting(raw, expected):
     """Buggy MCP clients sometimes JSON-quote enum args or pass the literal
     string "null". _normalize_time_range unwraps both."""
-    assert server_module._normalize_time_range(raw) == expected
+    assert validators.normalize_time_range(raw) == expected
 
 
 @pytest.mark.asyncio

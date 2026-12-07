@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -81,75 +81,3 @@ async def test_map_retains_sitemap_if_navigation_is_unavailable(site):
     assert [entry["url"] for entry in result["results"]] == [ROOT, ROOT + "install"]
     assert result["meta"]["warnings"][0]["source"] == "navigation"
     assert result["meta"]["pages_visited"] == 0
-
-
-def _page(url, *, title, depth, parent=None):
-    return {"url": url, "title": title, "metadata": {"depth": depth, "parent_url": parent}}
-
-
-@pytest.mark.asyncio
-async def test_deep_crawl_traverses_client_side_without_server_strategy():
-    root = _page("https://docs.example.com", title="Root", depth=0)
-    root["links"] = {"internal": [
-        {"href": "/guide", "text": "Guide"},
-        {"href": "https://other.example.net/out", "text": "Outside"},
-    ]}
-    guide = _page(
-        "https://docs.example.com/guide",
-        title="Guide",
-        depth=1,
-        parent="https://docs.example.com",
-    )
-    crawl_post = AsyncMock(side_effect=[
-        {"results": [root]},
-        {"results": [guide]},
-    ])
-
-    with patch("trawlr.crawling.operations._crawl_post", crawl_post):
-        pages = await server_module._deep_crawl(
-            ["https://docs.example.com"],
-            max_depth=2,
-            max_pages=5,
-            same_domain_only=True,
-        )
-
-    assert [page["url"] for page in pages] == [
-        "https://docs.example.com",
-        "https://docs.example.com/guide",
-    ]
-    assert pages[1]["metadata"]["depth"] == 1
-    assert pages[1]["metadata"]["parent_url"] == "https://docs.example.com"
-    assert all(
-        call.kwargs["crawler_config"] == server_module._MAP_CRAWL_CONFIG
-        for call in crawl_post.await_args_list
-    )
-
-
-@pytest.mark.asyncio
-async def test_deep_crawl_keeps_docs_rs_within_requested_crate_tree():
-    root = _page("https://docs.rs/tokio/latest/tokio/", title="Tokio", depth=0)
-    root["links"] = {"internal": [
-        {"href": "/tokio/1.53.1/tokio/runtime/", "text": "Runtime"},
-        {"href": "/mio/latest/mio/", "text": "Mio"},
-        {"href": "/parking_lot/latest/parking_lot/", "text": "Parking Lot"},
-    ]}
-    runtime = _page(
-        "https://docs.rs/tokio/1.53.1/tokio/runtime/",
-        title="Runtime",
-        depth=1,
-        parent=root["url"],
-    )
-    crawl_post = AsyncMock(side_effect=[
-        {"results": [root]},
-        {"results": [runtime]},
-    ])
-
-    with patch("trawlr.crawling.operations._crawl_post", crawl_post):
-        pages = await server_module._deep_crawl(
-            [root["url"]],
-            max_depth=2,
-            max_pages=10,
-            same_domain_only=True,
-        )
-
-    assert [page["url"] for page in pages] == [root["url"], runtime["url"]]

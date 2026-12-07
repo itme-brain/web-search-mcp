@@ -41,29 +41,6 @@ def dedup_chunks(chunks: list[str], entry_map: list[int]) -> tuple[list[str], li
     return kept_chunks, kept_entries
 
 
-def dedup_pages(entries: list[dict], *, min_chars: int = 200) -> tuple[list[dict], int]:
-    """Collapse pages with near-identical body content; keep first-seen entry."""
-    kept: list[dict] = []
-    lsh = MinHashLSH(threshold=DEDUP_SIMILARITY, num_perm=DEDUP_NUM_PERM)
-    dropped = 0
-    for entry in entries:
-        content = entry.get("content") or ""
-        if len(content) < min_chars:
-            kept.append(entry)
-            continue
-        words = word_set(content)
-        if not words:
-            kept.append(entry)
-            continue
-        sketch = chunk_minhash(words)
-        if lsh.query(sketch):
-            dropped += 1
-            continue
-        lsh.insert(len(kept), sketch)
-        kept.append(entry)
-    return kept, dropped
-
-
 def chunk_text(text: str) -> list[str]:
     """Split extracted markdown into bounded chunks for reranking."""
     blocks = [block.strip() for block in text.split("\n\n") if block.strip()]

@@ -51,8 +51,6 @@ from trawlr.storage import pages  # noqa: E402
 from trawlr.presentation import formatters  # noqa: E402
 from trawlr.ranking import service as ranking_service  # noqa: E402
 from trawlr import server  # noqa: E402
-from trawlr.tools import crawl as crawl_tool  # noqa: E402
-from trawlr.tools import extract as extract_tool  # noqa: E402
 from trawlr.tools import map as map_tool  # noqa: E402
 from trawlr.tools import search as search_tool  # noqa: E402
 
@@ -69,9 +67,7 @@ class _ServerModuleProxy:
     _search_order = (
         server,
         search_tool,
-        extract_tool,
         map_tool,
-        crawl_tool,
         documents,
         file_types,
         pdf,
@@ -99,7 +95,7 @@ def make_search_results(
     prefix: str = "Result",
     unresponsive_engines: list | None = None,
 ) -> dict:
-    """Build a fake _search() response: {results, unresponsive_engines}."""
+    """Build a fake searxng.search() response: {results, unresponsive_engines}."""
     return {
         "results": [
             {"title": f"{prefix} {i}", "url": url, "content": f"snippet for {url}"}
@@ -200,6 +196,6 @@ async def _fake_valkey():
 
 
 @pytest.fixture
-def legacy_discovery(monkeypatch):
-    """Run existing SearXNG compatibility and downstream pipeline fixtures."""
+def searxng_mode(monkeypatch):
+    """Run search through SEARCH_MODE=searxng so tests can stub one upstream call."""
     monkeypatch.setattr(search_tool.settings, "search_mode", "searxng")

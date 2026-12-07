@@ -4,7 +4,7 @@ import asyncio
 import time
 
 from trawlr import observability
-from trawlr.common import _chunk_text
+from trawlr.extraction import text_utils
 from trawlr.http import validators
 from trawlr.extraction import documents
 from trawlr.presentation import models
@@ -36,7 +36,7 @@ async def read_url_impl(url: str, *, chunk_start: int | None = None) -> dict:
     document = await documents.fetch_document(url, cache.page_cache)
     if document["status"] == "ok":
         content = document["content"]
-        chunks = _chunk_text(content)
+        chunks = text_utils.chunk_text(content)
         record = await evidence_store.persist_document(
             url=url, title=document.get("title"), content=content,
             metadata=document.get("metadata"), chunks=chunks,

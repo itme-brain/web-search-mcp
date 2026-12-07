@@ -6,7 +6,7 @@ from trawlr import observability
 from tests.conftest import URLS_A, make_search_results, server_module
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -34,9 +34,9 @@ async def test_search_response_has_request_id_and_records_metrics():
     rerank_mock = AsyncMock(side_effect=_identity_rerank)
 
     with (
-        patch("trawlr.tools.search._search", search_mock),
+        patch("trawlr.discovery.searxng.search", search_mock),
         patch("trawlr.storage.pages._scrape", scrape_mock),
-        patch("trawlr.tools.search._rerank_scored", rerank_mock),
+        patch("trawlr.ranking.service._rerank_scored", rerank_mock),
     ):
         payload = await server_module.search_impl("observability query", num_results=1)
 

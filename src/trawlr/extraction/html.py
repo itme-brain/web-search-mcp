@@ -1,13 +1,12 @@
 """HTML-to-markdown extraction and document metadata helpers."""
 
-import hashlib
 import re
 from urllib.parse import urljoin
 
 import trafilatura
 
 from trawlr.config.settings import _MARKDOWN_LINK, _PILCROW_LINK, _WHITESPACE
-from trawlr.common import _normalize_url
+from trawlr.http import urls as url_utils
 _TABLE_SEPARATOR_ROW = re.compile(r"^\s*\|?\s*(:?-{3,}:?\s*\|\s*)+:?-{3,}:?\s*\|?\s*$")
 
 
@@ -139,7 +138,7 @@ def _build_document_metadata(
     canonical_url = _extract_canonical_url(html)
     if canonical_url:
         metadata["canonical_url"] = urljoin(final_url or requested_url or "", canonical_url)
-    if final_url and requested_url and _normalize_url(final_url) != _normalize_url(requested_url):
+    if final_url and requested_url and url_utils.normalize_url(final_url) != url_utils.normalize_url(requested_url):
         metadata["final_url"] = final_url
     if content:
         metadata["word_count"] = len(content.split())

@@ -5,12 +5,15 @@ import pytest
 
 from trawlr.config import routing
 from trawlr.config.freshness import policy_for
-from trawlr import search_client
 from trawlr.tools import search
 from tests.conftest import make_search_results
+from trawlr.crawling import search_fetch
+from trawlr.discovery import searxng
+from trawlr.ranking import service as ranking_service
+from trawlr.storage import pages
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 
 def candidates(count=8, *, host=None):
@@ -28,14 +31,14 @@ async def collect(**overrides):
         intent_name="technical_documentation", requested_results=2, retrieval_steps=steps,
     )
     args.update(overrides)
-    result = await search._collect_search_candidates(**args)
+    result = await searxng.collect_candidates(**args)
     return result, steps
 
 
 @pytest.mark.asyncio
 async def test_healthy_relevant_diverse_primary_skips_fallback(monkeypatch):
     upstream = AsyncMock(return_value=candidates())
-    monkeypatch.setattr(search, "_search", upstream)
+    monkeypatch.setattr(searxng, "search", upstream)
     result, steps = await collect()
     assert len(result[0]) == 8
     assert upstream.await_count == 1
@@ -48,9 +51,9 @@ async def test_healthy_relevant_diverse_primary_skips_fallback(monkeypatch):
 async def test_inadequate_primary_broadens(monkeypatch, cause):
     first = candidates(1 if cause == "few" else 8, host="excluded.example" if cause in {"one_host", "filtered"} else None)
     upstream = AsyncMock(side_effect=[first, candidates()])
-    monkeypatch.setattr(search, "_search", upstream)
+    monkeypatch.setattr(searxng, "search", upstream)
     if cause == "irrelevant":
-        monkeypatch.setattr(search, "_rerank_scored", AsyncMock(return_value=[(i, 0.001) for i in range(8)]))
+        monkeypatch.setattr(ranking_service, "_rerank_scored", AsyncMock(return_value=[(i, 0.001) for i in range(8)]))
     kwargs = {"exclude_domains": ["excluded.example"]} if cause == "filtered" else {}
     _, steps = await collect(**kwargs)
     assert upstream.await_count == 2
@@ -60,7 +63,7 @@ async def test_inadequate_primary_broadens(monkeypatch, cause):
 @pytest.mark.asyncio
 async def test_single_domain_request_does_not_require_other_hosts(monkeypatch):
     upstream = AsyncMock(return_value=candidates(host="docs.example"))
-    monkeypatch.setattr(search, "_search", upstream)
+    monkeypatch.setattr(searxng, "search", upstream)
     await collect(include_domains=["docs.example"])
     assert upstream.await_count == 1
 
@@ -68,7 +71,7 @@ async def test_single_domain_request_does_not_require_other_hosts(monkeypatch):
 @pytest.mark.asyncio
 async def test_primary_failure_recovers_through_fallback(monkeypatch):
     upstream = AsyncMock(side_effect=[RuntimeError("unavailable"), candidates()])
-    monkeypatch.setattr(search, "_search", upstream)
+    monkeypatch.setattr(searxng, "search", upstream)
     result, steps = await collect()
     assert not result[3]
     assert steps[0]["failed"]
@@ -79,10 +82,10 @@ async def test_primary_failure_recovers_through_fallback(monkeypatch):
 @pytest.mark.asyncio
 async def test_engine_selection_has_separate_cache_entries(monkeypatch):
     upstream = AsyncMock(return_value=candidates())
-    monkeypatch.setattr(search, "_search", upstream)
+    monkeypatch.setattr(searxng, "search", upstream)
     args = dict(num_results=12, time_range=None, language="en", pageno=1)
     for engines in [("bing",), ("arxiv",), ("bing",)]:
-        await search._searxng_cached("same query", engines=engines, **args)
+        await searxng.cached_search("same query", engines=engines, **args)
     assert upstream.await_count == 2
 
 
@@ -93,8 +96,8 @@ async def test_engine_selection_reaches_searxng(monkeypatch):
     client = AsyncMock()
     client.get.return_value = response
     client.__aenter__.return_value = client
-    monkeypatch.setattr(search_client.httpx, "AsyncClient", lambda **kw: client)
-    await search_client._search("test", engines=("bing news", "google news"))
+    monkeypatch.setattr(searxng.httpx, "AsyncClient", lambda **kw: client)
+    await searxng.search("test", engines=("bing news", "google news"))
     assert client.get.call_args.kwargs["params"]["engines"] == "bing news,google news"
 
 
@@ -105,8 +108,8 @@ async def test_failed_fetches_are_replaced_and_snippets_retained(monkeypatch):
         {"content": "Accepted page " * 30},
         {"content": "Replacement page " * 30},
     ])
-    monkeypatch.setattr(search, "_scrape_cached", scraped)
-    entries, attempts, warnings = await search._scrape_search_entries(candidates(8)["results"], 2, policy_for(None))
+    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    entries, attempts, warnings = await search_fetch.scrape_entries(candidates(8)["results"], 2, policy_for(None))
     assert attempts == 3
     assert scraped.await_count == 3
     assert not entries[0]["scraped"]
@@ -119,10 +122,10 @@ async def test_failed_fetches_are_replaced_and_snippets_retained(monkeypatch):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("cap", [3, 5, 9])
 async def test_fetch_failure_storm_is_bounded(monkeypatch, cap):
-    monkeypatch.setattr(search, "MAX_SCRAPE", cap)
+    monkeypatch.setattr(search_fetch, "MAX_SCRAPE", cap)
     scraped = AsyncMock(side_effect=RuntimeError("crawler unavailable"))
-    monkeypatch.setattr(search, "_scrape_cached", scraped)
-    _, attempts, _ = await search._scrape_search_entries(candidates(20)["results"], 3, policy_for(None))
+    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], 3, policy_for(None))
     assert attempts == min(cap, 6)
     assert scraped.await_count == min(cap, 6)
 
@@ -131,8 +134,8 @@ async def test_fetch_failure_storm_is_bounded(monkeypatch, cap):
 @pytest.mark.parametrize("target", [1, 2, 3])
 async def test_successful_fetches_stop_at_target(monkeypatch, target):
     scraped = AsyncMock(return_value={"content": "Useful content " * 30})
-    monkeypatch.setattr(search, "_scrape_cached", scraped)
-    _, attempts, _ = await search._scrape_search_entries(candidates(20)["results"], target, policy_for(None))
+    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], target, policy_for(None))
     assert attempts == scraped.await_count == target
 
 
@@ -148,7 +151,7 @@ def test_specialist_routes_have_no_duplicate_engines():
 async def test_fallback_candidates_survive_primary_pool_limit(monkeypatch):
     primary = candidates(12, host="primary.example")
     fallback = candidates(12, host="fallback.example")
-    monkeypatch.setattr(search, "_search", AsyncMock(side_effect=[primary, fallback]))
+    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=[primary, fallback]))
     result, _ = await collect()
     retained = result[0][:12]
     assert {r["url"].split('/')[2] for r in retained} == {"primary.example", "fallback.example"}
@@ -156,7 +159,7 @@ async def test_fallback_candidates_survive_primary_pool_limit(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_all_engine_requests_failing_reports_degraded(monkeypatch):
-    monkeypatch.setattr(search, "_search", AsyncMock(side_effect=RuntimeError("offline")))
+    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=RuntimeError("offline")))
     result, steps = await collect()
     assert result[0] == []
     assert result[3]
@@ -166,8 +169,8 @@ async def test_all_engine_requests_failing_reports_degraded(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_documentation_date_filter_keeps_topic_and_excludes_unknown_dates(monkeypatch):
-    monkeypatch.setattr(search, "_search", AsyncMock(return_value=candidates()))
-    monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": "Documentation text " * 30}))
+    monkeypatch.setattr(searxng, "search", AsyncMock(return_value=candidates()))
+    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": "Documentation text " * 30}))
     result = await search.search_impl("Python asyncio API documentation", num_results=2, time_range="month")
     assert result["meta"]["intent"] == "technical_documentation"
     assert result["meta"]["retrieval_steps"][0]["engines"] == ["bing", "yandex"]

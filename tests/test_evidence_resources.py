@@ -8,7 +8,7 @@ from trawlr.storage import evidence
 from trawlr.tools.evidence import read_evidence_impl
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 
 @pytest.mark.asyncio
@@ -158,9 +158,9 @@ async def test_search_returns_document_and_chunk_resource_links():
         return [(idx, 0.9) for idx in range(len(documents))]
 
     with (
-        patch("trawlr.tools.search._search", AsyncMock(return_value=search_response)),
+        patch("trawlr.discovery.searxng.search", AsyncMock(return_value=search_response)),
         patch("trawlr.storage.pages._scrape", AsyncMock(return_value=scrape_response)),
-        patch("trawlr.tools.search._rerank_scored", AsyncMock(side_effect=rank_in_order)),
+        patch("trawlr.ranking.service._rerank_scored", AsyncMock(side_effect=rank_in_order)),
     ):
         async with Client(server_app) as client:
             result = await client.call_tool_mcp("search", {"query": "page evidence"})

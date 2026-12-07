@@ -21,8 +21,6 @@ DEFAULT_CRAWL_CONFIG = {
     },
 }
 
-MAP_CRAWL_CONFIG = {"type": "CrawlerRunConfig", "params": {}}
-
 
 def is_retryable_crawl_error(exc: BaseException) -> bool:
     if isinstance(exc, httpx.HTTPStatusError):

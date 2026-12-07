@@ -27,8 +27,8 @@ class Settings(BaseSettings):
     rerank_batch_size: int = 16
     rerank_max_length: int = 512
     request_timeout: int = 30
-    max_results: int = 10
-    max_scrape: int = 5
+    max_results: int = 20
+    max_scrape: int = 10
     max_candidates: int = 60
     max_pdf_bytes: int = 25 * 1024 * 1024
     max_text_bytes: int = 10 * 1024 * 1024
@@ -53,16 +53,11 @@ MAX_TEXT_BYTES = settings.max_text_bytes
 
 _HTTP_TIMEOUT = max(REQUEST_TIMEOUT // 2, 10)
 _MAX_CONTENT_CHARS = 20000
-_MAX_EXTRACT_CONTENT_CHARS = 200000
 _TITLE_DEDUP_THRESHOLD = 97.0
-_TOP_CHUNKS = 3
-_MAX_CHUNKS_PER_PAGE = 10
 _CHUNK_GAP = "\n\n[…]\n\n"
-_MAX_EXTRACT_URLS = 20
 _MAX_MAP_URLS = 50
 _SNIFF_MAX_BYTES = 8192
 _DOWNLOAD_CHUNK_BYTES = 65536
-_DISPLAY_CHUNK_COUNT = 3
 _MIN_RELEVANCE_SCORE = 0.05
 
 VALID_TIME_RANGES = frozenset({"day", "week", "month", "year"})

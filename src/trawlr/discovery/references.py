@@ -11,7 +11,7 @@ from urllib.parse import unquote, urljoin, urlsplit
 import httpx
 from lxml import html
 
-from trawlr.common import _match_domain
+from trawlr.http import validators
 from trawlr.discovery import javadoc
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, plain_text
 from trawlr.discovery.sites import _same_site, sphinx_matches
@@ -224,8 +224,8 @@ class ReferenceDocs(Provider):
 
     def _sources(self, request):
         return [source for source in SOURCES if (
-            (not request.include_domains or _match_domain(source.host, request.include_domains))
-            and not _match_domain(source.host, request.exclude_domains)
+            (not request.include_domains or validators.match_domain(source.host, request.include_domains))
+            and not validators.match_domain(source.host, request.exclude_domains)
         )]
 
     def supports(self, request):

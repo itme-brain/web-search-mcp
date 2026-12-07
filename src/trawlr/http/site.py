@@ -12,13 +12,10 @@ from weakref import WeakValueDictionary
 
 import httpx
 
-from trawlr import __version__
-from trawlr.config.settings import settings
-from trawlr.http.policy import retry_after_seconds
+from trawlr.http.policy import identifying_user_agent, retry_after_seconds
 from trawlr.http.validators import is_blocked_ip
 
 AGENT = "trawlr"
-_PROJECT_URL = "https://github.com/itme-brain/trawlr"
 _locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _last_request: OrderedDict[str, float] = OrderedDict()
 _cooldowns: OrderedDict[str, float] = OrderedDict()
@@ -88,11 +85,10 @@ async def fetch(
             if original.port is not None:
                 authority += f":{original.port}"
             pinned = original.copy_with(host=address)
-            contact = settings.search_contact.strip() or _PROJECT_URL
             async with client.stream(
                 "GET", pinned, extensions={"sni_hostname": server_name},
                 headers={
-                    "Host": authority, "User-Agent": f"{AGENT}/{__version__} ({contact})", "Accept": accept,
+                    "Host": authority, "User-Agent": identifying_user_agent(), "Accept": accept,
                 },
             ) as response:
                 if response.is_redirect:

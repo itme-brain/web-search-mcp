@@ -92,7 +92,7 @@ _ROUTES = {
 
 
 def engine_stages(intent: str, *, time_range: str | None = None) -> tuple[tuple[str, ...], ...]:
-    """Return staged engine groups for legacy SearXNG discovery."""
+    """Return staged engine groups for SearXNG discovery (SEARCH_MODE=searxng)."""
     stages = _ROUTES.get(intent, _GENERAL)
     if time_range and intent == "current_events":
         stages = (("bing news",), ("bing", "yandex", "fynd"))

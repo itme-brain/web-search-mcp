@@ -3,7 +3,7 @@
 from io import BytesIO
 
 
-from trawlr.common import _normalize_url
+from trawlr.http import urls as url_utils
 from trawlr.config.settings import MAX_PDF_BYTES, REQUEST_TIMEOUT, _DOWNLOAD_CHUNK_BYTES, _WHITESPACE
 from trawlr.extraction.file_types import _content_type_without_charset
 from trawlr.extraction.html import _detect_language
@@ -115,7 +115,7 @@ async def _extract_pdf_document(url: str, content_type: str | None) -> dict:
         }
 
     metadata = _build_pdf_metadata(reader, content)
-    if final_url and _normalize_url(final_url) != _normalize_url(url):
+    if final_url and url_utils.normalize_url(final_url) != url_utils.normalize_url(url):
         metadata["final_url"] = final_url
     title = metadata.get("title")
     return {

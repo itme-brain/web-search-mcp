@@ -1,6 +1,5 @@
 from unittest.mock import AsyncMock
 
-import pytest
 from fastmcp import Client
 
 from tests.conftest import server_app

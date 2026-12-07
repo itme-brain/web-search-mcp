@@ -5,7 +5,7 @@ import logging
 import re
 import time
 
-from trawlr.common import _normalize_url
+from trawlr.http import urls as url_utils
 from trawlr.crawling.operations import _scrape
 from trawlr.extraction.html import _content_hash
 from trawlr.extraction.blocks import block_diagnostic
@@ -69,7 +69,7 @@ async def _scrape_cached(
     """Scrape with shared page cache. Returns the full envelope.
 
     The envelope is the same shape a fresh extract would cache, so the
-    search pipeline and user-facing extract calls share a single entry
+    search pipeline and user-facing read calls share a single entry
     per normalized URL. Callers that only need {content, title,
     metadata} read those fields; callers that need status / file_type /
     etc. read those too.
@@ -78,7 +78,7 @@ async def _scrape_cached(
     scraped pages with fewer than _MIN_CACHE_WORDS cache as failures.
     Blocks CAPTCHA walls / error shells from crowding the cache.
     """
-    key = _normalize_url(url)
+    key = url_utils.normalize_url(url)
     existing = await _page_get(url, cache)
     if existing is not None:
         retrieved_at = existing.get("retrieved_at")
@@ -127,7 +127,7 @@ async def _page_set(url: str, entry: dict, cache: KVCache) -> None:
     transient upstream issues recover quickly instead of being cached
     as broken for the full TTL.
     """
-    key = _normalize_url(url)
+    key = url_utils.normalize_url(url)
     content_hash = entry.get("_content_hash")
     if not content_hash or entry.get("status") != "ok":
         # No hash (no content) or rejected entry → plain write, no dedup.
@@ -165,7 +165,7 @@ async def _page_get(url: str, cache: KVCache) -> dict | None:
     canonical URL. If the canonical is missing or its content_hash
     drifted (stale alias), return None so the caller re-scrapes.
     """
-    key = _normalize_url(url)
+    key = url_utils.normalize_url(url)
     entry = await cache.get(key)
     if not entry:
         return None

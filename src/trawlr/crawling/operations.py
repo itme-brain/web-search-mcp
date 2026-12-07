@@ -7,13 +7,13 @@ import logging
 import math
 import re
 import time
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
 from weakref import WeakValueDictionary
 
 import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
-from trawlr.common import _canonical_hostname, _domain_from_url, _normalize_url
+from trawlr.http import urls as url_utils
 from trawlr.config.settings import CRAWL4AI_API_TOKEN, CRAWL4AI_URL, REQUEST_TIMEOUT, _HTTP_TIMEOUT
 from trawlr.crawling import client as crawl
 from trawlr.extraction.html import _build_document_metadata, _extract_markdown
@@ -51,14 +51,6 @@ def _extract_crawl_result(data: dict) -> dict:
     return data.get("result", data)
 
 
-def _extract_crawl_results(data: dict) -> list[dict]:
-    results = data.get("results")
-    if isinstance(results, list):
-        return [result for result in results if isinstance(result, dict)]
-    result = data.get("result", data)
-    return [result] if isinstance(result, dict) else []
-
-
 def _extract_crawl_title(result: dict) -> str | None:
     metadata = result.get("metadata")
     if isinstance(metadata, dict):
@@ -71,101 +63,6 @@ def _extract_crawl_title(result: dict) -> str | None:
     return None
 
 
-# Visible link text used for accessibility shortcuts — useless as a map snippet
-# since it describes the *mechanism* of the link, not its destination.
-_A11Y_LINK_TEXTS = frozenset({
-    "skip to main content",
-    "skip to content",
-    "skip to main",
-    "skip navigation",
-    "skip to navigation",
-    "jump to content",
-    "jump to main content",
-    "jump to navigation",
-    "main content",
-})
-
-
-def _clean_link_label(value: str | None) -> str | None:
-    if not value:
-        return None
-    stripped = value.strip()
-    if not stripped:
-        return None
-    if stripped.lower() in _A11Y_LINK_TEXTS:
-        return None
-    return stripped
-
-
-def _extract_crawl_links(result: dict, base_url: str) -> list[dict]:
-    link_groups = result.get("links")
-    if not isinstance(link_groups, dict):
-        return []
-
-    links: list[dict] = []
-    for link_type in ("internal", "external"):
-        bucket = link_groups.get(link_type) or []
-        if not isinstance(bucket, list):
-            continue
-        for link in bucket:
-            if not isinstance(link, dict):
-                continue
-            href = link.get("href")
-            if not isinstance(href, str) or not href.strip():
-                continue
-            absolute_url = urljoin(base_url, href.strip())
-            parsed = urlparse(absolute_url)
-            if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-                continue
-            links.append({
-                "url": absolute_url,
-                "title": _clean_link_label(link.get("title")),
-                "text": _clean_link_label(link.get("text")),
-                "link_type": link_type,
-            })
-    return links
-
-
-# ---------------------------------------------------------------------------
-# Crawl4AI configs + HTTP layer (retry, poll, scrape, discover)
-# ---------------------------------------------------------------------------
-# `remove_overlay_elements` is deliberately OFF. Crawl4AI's overlay
-# heuristic mis-classifies Wikipedia's main article body as an overlay
-# and deletes it, leaving only <head> — trafilatura then returns 0
-# chars and the search path silently falls back to SearXNG snippets.
-# The heuristic is a net loss: trafilatura already drops boilerplate
-# on its own, and Crawl4AI's own content filter picks up what's left.
-_DEFAULT_CRAWL_CONFIG = {
-    "type": "CrawlerRunConfig",
-    "params": {
-        "excluded_tags": ["nav", "footer", "header", "aside"],
-        "markdown_generator": {
-            "type": "DefaultMarkdownGenerator",
-            "params": {
-                "content_filter": {
-                    "type": "PruningContentFilter",
-                    "params": {
-                        "threshold": 0.48,
-                        "threshold_type": "fixed",
-                        "min_word_threshold": 0,
-                    },
-                },
-            },
-        },
-    },
-}
-
-# Separate config for link discovery (map/crawl). The default config
-# strips nav/footer/header/aside to get clean content — but that's
-# exactly where a docs site's link graph lives. Using the default here
-# was making `map` return ~0 URLs on real sites. Keep the full page
-# when we're only interested in hrefs.
-_MAP_CRAWL_CONFIG = {
-    "type": "CrawlerRunConfig",
-    "params": {},
-}
-
-
 def _crawl_url_in_scope(
     url: str,
     *,
@@ -176,12 +73,12 @@ def _crawl_url_in_scope(
     if same_domain_only:
         root = urlparse(root_url)
         candidate = urlparse(url)
-        if _canonical_hostname(candidate.hostname or "") != _canonical_hostname(root.hostname or ""):
+        if url_utils.canonical_hostname(candidate.hostname or "") != url_utils.canonical_hostname(root.hostname or ""):
             return False
         root_parts = [part for part in root.path.split("/") if part]
         candidate_parts = [part for part in candidate.path.split("/") if part]
         if root_parts:
-            if _canonical_hostname(root.hostname or "") == "docs.rs" and len(root_parts) >= 3:
+            if url_utils.canonical_hostname(root.hostname or "") == "docs.rs" and len(root_parts) >= 3:
                 # docs.rs canonicalizes `latest` to a concrete version. Keep
                 # the crate and rustdoc subtree fixed while allowing that
                 # version segment to change.
@@ -290,7 +187,7 @@ async def _scrape(url: str) -> dict:
     lock = _host_locks.setdefault(host, asyncio.Lock())
 
     async def guarded_scrape() -> dict:
-        # Serialize requests to one host across search/extract calls; other
+        # Serialize requests to one host across search/read calls; other
         # hosts remain parallel. Do not hammer an origin after a 429.
         async with lock:
             remaining = _rate_limits.get(host, 0) - time.monotonic()
@@ -320,95 +217,3 @@ async def _scrape(url: str) -> dict:
     except (ValueError, KeyError) as e:
         log.warning("scrape payload error url=%s err=%s", url, e)
     return {"content": None, "title": None, "metadata": {"diagnostic": diagnostic}}
-async def _discover_page_links(url: str) -> dict:
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        data = await _crawl_post(client, [url], priority=6, crawler_config=_MAP_CRAWL_CONFIG)
-
-        result = _extract_crawl_result(data)
-        return {
-            "status": "ok",
-            "url": url,
-            "title": _extract_crawl_title(result),
-            "links": _extract_crawl_links(result, url),
-        }
-
-
-async def _deep_crawl(
-    seeds: list[str],
-    *,
-    max_depth: int,
-    max_pages: int,
-    same_domain_only: bool,
-    include_patterns: list[str] | None = None,
-) -> list[dict]:
-    """Perform bounded BFS in the MCP process using Crawl4AI page batches.
-
-    Crawl4AI 0.9 rejects request-supplied ``deep_crawl_strategy`` objects at
-    its HTTP trust boundary. Keeping traversal here preserves map/crawl
-    behavior without weakening the crawler container's hardened API.
-    """
-    if not seeds:
-        return []
-
-    root_url = seeds[0]
-    queued: set[str] = set()
-    frontier: list[tuple[str, str | None]] = []
-    for seed in seeds:
-        normalized = _normalize_url(seed)
-        if normalized not in queued:
-            queued.add(normalized)
-            frontier.append((seed, None))
-
-    crawled_pages: list[dict] = []
-    crawled_urls: set[str] = set()
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
-        for depth in range(max_depth + 1):
-            if not frontier or len(crawled_pages) >= max_pages:
-                break
-            batch = frontier[: max_pages - len(crawled_pages)]
-            requested_urls = [url for url, _parent in batch]
-            parent_by_url = {_normalize_url(url): parent for url, parent in batch}
-            data = await _crawl_post(
-                client,
-                requested_urls,
-                priority=7,
-                crawler_config=_MAP_CRAWL_CONFIG,
-            )
-            pages = _extract_crawl_results(data)
-            next_frontier: list[tuple[str, str]] = []
-            for index, page in enumerate(pages):
-                page = dict(page)
-                fallback_url = requested_urls[index] if index < len(requested_urls) else ""
-                page_url = page.get("url") if isinstance(page.get("url"), str) else fallback_url
-                if not page_url:
-                    continue
-                normalized_page_url = _normalize_url(page_url)
-                if normalized_page_url in crawled_urls:
-                    continue
-                crawled_urls.add(normalized_page_url)
-                queued.add(normalized_page_url)
-                metadata = dict(page.get("metadata") or {})
-                metadata["depth"] = depth
-                parent = parent_by_url.get(_normalize_url(page_url))
-                if parent:
-                    metadata["parent_url"] = parent
-                page["metadata"] = metadata
-                crawled_pages.append(page)
-                if depth >= max_depth or len(crawled_pages) + len(next_frontier) >= max_pages:
-                    continue
-                for link in _extract_crawl_links(page, page_url):
-                    candidate = link["url"]
-                    normalized = _normalize_url(candidate)
-                    if normalized in queued or not _crawl_url_in_scope(
-                        candidate,
-                        root_url=root_url,
-                        same_domain_only=same_domain_only,
-                        include_patterns=include_patterns,
-                    ):
-                        continue
-                    queued.add(normalized)
-                    next_frontier.append((candidate, page_url))
-                    if len(crawled_pages) + len(next_frontier) >= max_pages:
-                        break
-            frontier = next_frontier
-    return crawled_pages

@@ -9,17 +9,6 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class ChunkSpecModel(StrictModel):
-    """A chunk with a stable id.
-
-    Returned on extract responses as stable document chunk metadata.
-    IDs are indices into the full cached document chunk list and are
-    stable as long as the cached raw content is.
-    """
-    id: int
-    text: str
-
-
 class WarningModel(StrictModel):
     type: str
     source: str
@@ -166,41 +155,6 @@ class SearchResponseModel(StrictModel):
     meta: SearchMetaModel
 
 
-class ExtractResultModel(StrictModel):
-    url: str
-    domain: str
-    status: str
-    content_type: str | None = None
-    file_type: str | None = None
-    title: str | None = None
-    content: str
-    chars_shown: int
-    total_chars: int
-    truncated: bool = False
-    total_chunks: int | None = None
-    shown_chunk_ids: list[int] = []
-    chunk_mode: str | None = None
-    top_chunks: list[str] = []
-    chunks: list[ChunkSpecModel] = []
-    cached: bool
-    error: str | None = None
-    metadata: DocumentMetadataModel | None = None
-
-
-class ExtractMetaModel(StrictModel):
-    request_id: str | None = None
-    urls_requested: int
-    urls_succeeded: int
-    urls_failed: int
-    timings_ms: TimingModel
-
-
-class ExtractResponseModel(StrictModel):
-    query: str | None = None
-    results: list[ExtractResultModel]
-    meta: ExtractMetaModel
-
-
 class MapResultModel(StrictModel):
     rank: int
     url: str
@@ -226,48 +180,6 @@ class MapResponseModel(StrictModel):
     url: str
     results: list[MapResultModel]
     meta: MapMetaModel
-
-
-class CrawlResultModel(StrictModel):
-    rank: int
-    url: str
-    domain: str
-    title: str | None = None
-    link_text: str | None = None
-    depth: int
-    discovered_from: str | None = None
-    link_type: str
-    status: str
-    content_type: str | None = None
-    content: str
-    chars_shown: int
-    total_chars: int
-    top_chunks: list[str] = []
-    cached: bool
-    error: str | None = None
-    metadata: DocumentMetadataModel | None = None
-
-
-class CrawlMetaModel(StrictModel):
-    request_id: str | None = None
-    max_urls_requested: int
-    urls_discovered: int
-    urls_returned: int
-    urls_truncated_by_limit: int
-    urls_deduplicated: int = 0
-    sparse: bool = False
-    sparsity_reason: str | None = None
-    urls_succeeded: int
-    urls_failed: int
-    warnings: list[WarningModel]
-    timings_ms: TimingModel
-
-
-class CrawlResponseModel(StrictModel):
-    url: str
-    query: str | None = None
-    results: list[CrawlResultModel]
-    meta: CrawlMetaModel
 
 
 def dump_response(model_cls: type[BaseModel], payload: dict[str, Any]) -> dict[str, Any]:

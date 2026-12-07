@@ -5,9 +5,8 @@ import mimetypes
 import httpx
 import magic
 
-from trawlr.common import _chunk_text, _normalize_url
 from trawlr.config.settings import (
-    _CHUNK_GAP, _MAX_EXTRACT_CONTENT_CHARS, _SNIFF_MAX_BYTES, _HTTP_TIMEOUT, MAX_TEXT_BYTES, REQUEST_TIMEOUT,
+    _SNIFF_MAX_BYTES, _HTTP_TIMEOUT, MAX_TEXT_BYTES, REQUEST_TIMEOUT,
 )
 from trawlr.crawling.operations import _scrape
 from trawlr.extraction.file_types import _content_type_without_charset, _guess_file_type
@@ -139,24 +138,6 @@ async def _extract_text_document(url: str, file_type: str) -> dict:
             "metadata": {"word_count": len(text.split())} if text else {},
         }
 
-async def _prepare_document_content(
-    content: str,
-    chunk_ids: list[int] | None = None,
-) -> tuple[str, list[dict], list[dict], list[int], str, bool]:
-    """Prepare full-document extract display content."""
-    chunks = [{"id": i, "text": text} for i, text in enumerate(_chunk_text(content))]
-
-    if chunk_ids is not None:
-        wanted = set(chunk_ids)
-        selected = [c for c in chunks if c["id"] in wanted]
-        display = _CHUNK_GAP.join(c["text"] for c in selected)
-        return display, [], chunks, [c["id"] for c in selected], "selected", False
-
-    display = content[:_MAX_EXTRACT_CONTENT_CHARS]
-    truncated = len(content) > len(display)
-    shown_ids = [c["id"] for c in chunks]
-    return display, [], chunks, shown_ids, "document", truncated
-
 
 async def fetch_document(url: str, cache: KVCache) -> dict:
     """Fetch or reuse the complete cleaned document before choosing a display window."""
@@ -213,24 +194,3 @@ async def fetch_document(url: str, cache: KVCache) -> dict:
 
     extracted.setdefault("total_chars", 0)
     return {**extracted, "cached": False}
-
-
-async def _extract_url_document(
-    url: str,
-    cache: KVCache,
-    chunk_ids: list[int] | None = None,
-) -> dict:
-    document = await fetch_document(url, cache)
-    content, top_chunks, chunks, shown_ids, chunk_mode, truncated = await _prepare_document_content(
-        document.get("content") or "", chunk_ids=chunk_ids,
-    )
-    return {
-        **document,
-        "content": content,
-        "top_chunks": top_chunks,
-        "chunks": chunks,
-        "shown_chunk_ids": shown_ids,
-        "total_chunks": len(chunks),
-        "chunk_mode": chunk_mode if document["status"] == "ok" else None,
-        "truncated": truncated,
-    }

@@ -4,7 +4,7 @@ from collections import defaultdict
 import re
 from urllib.parse import urlparse
 
-from trawlr.common import _domain_from_url
+from trawlr.http import urls as url_utils
 
 _PRIMARY_DOMAINS = {
     "developer.mozilla.org", "docs.python.org", "go.dev", "doc.rust-lang.org",
@@ -50,7 +50,7 @@ SOURCE_TYPE_ALIASES = {
 
 
 def source_type(url: str) -> str:
-    domain = _domain_from_url(url).lower()
+    domain = url_utils.domain_from_url(url).lower()
     path = urlparse(url).path.lower()
     if domain in _PRIMARY_DOMAINS:
         return "official_docs"
@@ -118,7 +118,7 @@ def source_boost(kind: str) -> float:
 
 
 def domain_quality_boost(url: str) -> float:
-    domain = _domain_from_url(url).lower()
+    domain = url_utils.domain_from_url(url).lower()
     if domain in _PRIMARY_DOMAINS:
         return 0.035
     if domain in _SOCIAL_DOMAINS:

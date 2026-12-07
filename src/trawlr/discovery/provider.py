@@ -15,15 +15,12 @@ from urllib.parse import urlsplit
 import httpx
 from lxml import etree, html
 
-from trawlr import __version__
 from trawlr.config.freshness import DateWindow, normalized_source_date
-from trawlr.config.settings import settings
 from trawlr.extraction.blocks import block_diagnostic
-from trawlr.http.policy import retry_after_seconds
+from trawlr.http.policy import identifying_user_agent, retry_after_seconds
 from trawlr.http.validators import is_blocked_ip
 
 _MAX_BODY_BYTES = 2 * 1024 * 1024
-_PROJECT_URL = "https://github.com/itme-brain/trawlr"
 
 
 @dataclass(frozen=True)
@@ -226,9 +223,8 @@ class Provider:
         self, client: httpx.AsyncClient, url: str, params: dict | None = None, *,
         response_type: str = "json", headers: dict | None = None, allow_missing: bool = False,
     ):
-        contact = settings.search_contact.strip() or _PROJECT_URL
         request_headers = {
-            "User-Agent": f"trawlr/{__version__} ({contact})",
+            "User-Agent": identifying_user_agent(),
             "Accept": "application/json" if response_type == "json" else "application/xml, text/xml, */*;q=0.1",
             **(headers or {}),
         }

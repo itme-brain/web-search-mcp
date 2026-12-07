@@ -15,7 +15,8 @@ import time
 
 import httpx
 
-from trawlr.config.settings import _HTTP_TIMEOUT
+from trawlr import __version__
+from trawlr.config.settings import _HTTP_TIMEOUT, settings
 
 log = logging.getLogger("trawlr")
 
@@ -74,6 +75,15 @@ async def _ensure_firefox_version() -> str:
         return version
 
 
+PROJECT_URL = "https://github.com/itme-brain/trawlr"
+
+
+def identifying_user_agent() -> str:
+    """User-Agent for APIs and site metadata: names trawlr and how to reach the operator."""
+    contact = settings.search_contact.strip() or PROJECT_URL
+    return f"trawlr/{__version__} ({contact})"
+
+
 def user_agent() -> str:
     """Return the configured product user agent.
 
@@ -106,7 +116,7 @@ DEFAULT_ACCEPT_LANGUAGE = "en-US,en;q=0.8"
 
 def accept_language() -> str:
     """Return the configured language negotiation header."""
-    return os.environ.get("TRAWLR_ACCEPT_LANGUAGE", DEFAULT_ACCEPT_LANGUAGE)
+    return os.environ.get("TRAWLR_ACCEPT_LANGUAGE") or DEFAULT_ACCEPT_LANGUAGE
 
 
 def browser_compatible_headers(*, accept: str | None = None) -> dict[str, str]:

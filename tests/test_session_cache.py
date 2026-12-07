@@ -6,11 +6,11 @@ import pytest
 from tests.conftest import SCRAPE_CONTENT, URLS_A, URLS_B, make_search_results, server_module
 
 
-pytestmark = pytest.mark.usefixtures("legacy_discovery")
+pytestmark = pytest.mark.usefixtures("searxng_mode")
 
-PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages._scrape"
-PATCH_RERANK = "trawlr.tools.search._rerank_scored"
+PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
 
 URLS_C = [
     "https://example.com/c1",
@@ -536,7 +536,7 @@ async def test_cache_ttl_zero_disables_reads_and_writes():
     Every request goes upstream. Reads always miss, writes are dropped,
     so a second identical call does NOT reuse the first one's result.
     """
-    cache = cache_module.KVCache("ws:test-zero", ttl=0)
+    cache = cache_module.KVCache("trawlr:test-zero", ttl=0)
 
     await cache.set("k", {"v": 1})
     assert await cache.get("k") is None
@@ -555,6 +555,6 @@ async def test_cache_ttl_zero_disables_reads_and_writes():
 @pytest.mark.asyncio
 async def test_cache_ttl_nonzero_still_honors_per_call_override():
     """A per-call ttl override still works when the cache itself is on."""
-    cache = cache_module.KVCache("ws:test-short", ttl=60)
+    cache = cache_module.KVCache("trawlr:test-short", ttl=60)
     await cache.set("k", {"v": 1}, ttl=5)
     assert await cache.get("k") == {"v": 1}

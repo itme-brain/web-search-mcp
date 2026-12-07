@@ -180,17 +180,16 @@ requirements.in / .txt              Python deps (uv-compiled, hash-locked)
 src/
   trawlr/
     server.py                       FastMCP entry point, tool wrappers, health/metrics
-    common.py                       shared warnings, validation, URL, and dedup helpers
-    search_client.py                SearXNG and dependency-probe HTTP clients
+    common.py                       shared warnings and result dedup/filter helpers
     config/                         settings, search budgets, freshness policy
-    http/                           request policy, URL utilities, target validators
-    storage/                        Valkey cache, durable evidence, semantic index
+    http/                           request policy, URL utilities, target validators, safe public fetching
+    storage/                        Valkey cache, durable evidence, semantic index, retrieval memory
     extraction/                     HTML/text/PDF extraction and provider adapters
-    crawling/                       Crawl4AI client/config/result parsing
-    ranking/                        intent, reranker lifecycle, evidence, source quality
-    discovery/                      direct source adapters and federated routing
-    presentation/                   Pydantic models and markdown formatters
-    tools/                          search, site mapping, and document/evidence retrieval
+    crawling/                       Crawl4AI client, result parsing, search page fetching
+    ranking/                        intent, reranker lifecycle, candidate/passage ranking, source quality
+    discovery/                      direct source adapters, federated routing, SearXNG
+    presentation/                   Pydantic models, search response shaping, markdown formatters
+    tools/                          search, map, and read tool entry points
 searxng/config/
   settings.yml.template             engine allowlist, weights, safesearch
 tests/                              pytest suite

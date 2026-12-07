@@ -15,7 +15,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit
 import httpx
 from lxml import etree, html
 
-from trawlr.common import _normalize_url
+from trawlr.http import urls as url_utils
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, plain_text, public_url
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.extraction.html import _build_document_metadata, _extract_markdown
@@ -205,7 +205,7 @@ async def sitemap_urls(origin: str, policy: dict) -> list[str]:
                 else:
                     for page in entries:
                         if _same_site(page, origin) and allows(policy, page):
-                            urls.setdefault(_normalize_url(page), page)
+                            urls.setdefault(url_utils.normalize_url(page), page)
                             if len(urls) >= MAX_SITEMAP_URLS:
                                 break
         return {"urls": list(urls.values())}
@@ -236,7 +236,7 @@ async def navigation(url: str, origin: str, policy: dict) -> dict:
         for anchor in anchors:
             href = urljoin(final_url, anchor.get("href").strip()).split("#", 1)[0]
             if _same_site(href, origin) and allows(policy, href):
-                links.setdefault(_normalize_url(href), {"url": href, "title": plain_text(anchor.text_content(), 400)})
+                links.setdefault(url_utils.normalize_url(href), {"url": href, "title": plain_text(anchor.text_content(), 400)})
                 if len(links) >= _MAX_NAV_LINKS:
                     break
         return {

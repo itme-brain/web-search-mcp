@@ -8,7 +8,7 @@ from urllib.parse import quote, urljoin
 from trawlr.config import routing
 from trawlr.config.freshness import parse_source_date
 from trawlr.config.settings import settings
-from trawlr.discovery.provider import Provider, ProviderError, plain_text
+from trawlr.discovery.provider import Provider, ProviderError
 from trawlr.ranking.terms import query_terms
 
 _ATOM = "{http://www.w3.org/2005/Atom}"

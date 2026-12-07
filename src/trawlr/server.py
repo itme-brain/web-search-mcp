@@ -4,8 +4,9 @@ Run with `python -m trawlr.server` inside the container.
 """
 
 import asyncio
-from typing import Annotated, Literal
+from typing import Annotated
 
+import httpx
 from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
 from mcp.types import ResourceLink, TextContent
@@ -26,14 +27,12 @@ from trawlr.config.settings import (
     settings,
 )
 from trawlr.ranking.service import RERANK_NAME
-from trawlr.search_client import _probe_dependency
 from trawlr.presentation.formatters import (
     _format_map_results,
     _first_search_page,
     _format_search_results,
 )
 from trawlr.tools.search import search_impl
-from trawlr.tools.extract import extract_impl
 from trawlr.tools.map import map_impl
 from trawlr.tools.evidence import read_evidence_impl, read_url_impl
 from trawlr.storage import evidence as evidence_store
@@ -56,7 +55,7 @@ READ_ONLY_OPEN_WORLD = {
     "idempotentHint": True,
     "openWorldHint": True,
 }
-__all__ = ["mcp", "search_impl", "extract_impl", "map_impl", "read_evidence_impl"]
+__all__ = ["mcp", "search_impl", "map_impl", "read_evidence_impl", "read_url_impl"]
 
 
 def _semantic_status() -> dict:
@@ -125,6 +124,16 @@ def _tool_result(response: dict, formatter) -> ToolResult:
             },
         },
     )
+
+
+async def _probe_dependency(url: str) -> dict[str, str]:
+    try:
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(url)
+            resp.raise_for_status()
+        return {"status": "ok"}
+    except httpx.HTTPError as exc:
+        return {"status": "error", "detail": str(exc)}
 
 
 @mcp.resource(evidence_store.document_uri("{document_id}"), mime_type="text/markdown")

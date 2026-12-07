@@ -95,15 +95,15 @@ class KVCache:
     read/write surface the old TTLCache exposed (contains / get / set).
 
     Every `get` increments a per-cache hit/miss counter at
-    `ws:stats:<prefix>:{hits,misses}`. These are plain Valkey INCR
+    `trawlr:stats:<prefix>:{hits,misses}`. These are plain Valkey INCR
     counters; no TTL (we want lifetime totals). Read via /metrics.
     """
 
     def __init__(self, prefix: str, *, ttl: int = _DEFAULT_TTL_S) -> None:
         self._prefix = prefix
         self._ttl = ttl
-        self._hits_key = f"ws:stats:{prefix}:hits"
-        self._misses_key = f"ws:stats:{prefix}:misses"
+        self._hits_key = f"trawlr:stats:{prefix}:hits"
+        self._misses_key = f"trawlr:stats:{prefix}:misses"
         self._inflight: dict[str, asyncio.Task] = {}
 
     def _key(self, key: str) -> str:
@@ -207,27 +207,27 @@ class KVCache:
         }
 
 
-# Single source of truth per page. The scrape path and the extract path
-# both read/write here with the same envelope shape so a scrape by
-# `search` is an immediate hit for a later `extract` on the same URL.
-page_cache = KVCache("ws:page", ttl=PAGE_CACHE_TTL_S)
+# Single source of truth per page. Search's scrape path and `read` both
+# read/write here with the same envelope shape, so a page fetched by
+# `search` is an immediate hit for a later `read` of the same URL.
+page_cache = KVCache("trawlr:page", ttl=PAGE_CACHE_TTL_S)
 # Raw SearXNG responses keyed on (query, time_range, language, pageno) —
 # no filter params. Filters are applied at response-shaping time so a
 # query cached with no filters can still serve a follow-up that adds an
 # include_domains constraint without a cache miss.
-searxng_cache = KVCache("ws:searxng", ttl=SEARXNG_CACHE_TTL_S)
-discovery_cache = KVCache("ws:discovery:v1", ttl=DISCOVERY_CACHE_TTL_S)
+searxng_cache = KVCache("trawlr:searxng", ttl=SEARXNG_CACHE_TTL_S)
+discovery_cache = KVCache("trawlr:discovery:v1", ttl=DISCOVERY_CACHE_TTL_S)
 # Stored as individual keys rather than a set so each URL carries its
 # own TTL, matching the per-entry expiry TTLCache used to give us.
-seen_urls = KVCache("ws:seen", ttl=SEEN_URL_TTL_S)
+seen_urls = KVCache("trawlr:seen", ttl=SEEN_URL_TTL_S)
 # content_hash → canonical normalized URL. When two URLs scrape byte-
 # identical content we write only one full entry and alias the rest
 # through this map. See storage.pages._page_set / _page_get.
-content_alias = KVCache("ws:content", ttl=CONTENT_ALIAS_TTL_S)
+content_alias = KVCache("trawlr:content", ttl=CONTENT_ALIAS_TTL_S)
 # Page-level retrieval memory entries. Stored in Valkey as normalized_url
 # -> {url,title,domain,source_type,content,metadata,updated_at}. Distinct
 # from semantic.py, which owns chunk-level vector/FT indexing.
-page_memory_cache = KVCache("ws:page_memory", ttl=PAGE_MEMORY_CACHE_TTL_S)
+page_memory_cache = KVCache("trawlr:page_memory", ttl=PAGE_MEMORY_CACHE_TTL_S)
 # Content-addressed document/chunk handles returned through MCP Resources.
-document_cache = KVCache("ws:document", ttl=EVIDENCE_TTL_S)
-chunk_cache = KVCache("ws:chunk", ttl=EVIDENCE_TTL_S)
+document_cache = KVCache("trawlr:document", ttl=EVIDENCE_TTL_S)
+chunk_cache = KVCache("trawlr:chunk", ttl=EVIDENCE_TTL_S)
