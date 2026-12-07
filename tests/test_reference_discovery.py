@@ -52,13 +52,13 @@ async def test_mcp_search_keeps_exact_docs_hits_and_reports_unverified_versions(
         "text/html", "https://react.dev/reference/react",
     )))
     scrape = AsyncMock(return_value={"content": None})
-    monkeypatch.setattr(pages, "_scrape_cached", scrape)
+    monkeypatch.setattr(pages, "scrape_cached", scrape)
 
     async def rerank(query, documents):
         # The exact reference still qualifies if a broad result scores higher.
         return [(idx, 0.01 if "useEffect" in document else 0.5) for idx, document in enumerate(documents)]
 
-    monkeypatch.setattr(ranking_service, "_rerank_scored", rerank)
+    monkeypatch.setattr(ranking_service, "rerank_scored", rerank)
     memory = AsyncMock()
     monkeypatch.setattr(semantic, "search", memory)
 
@@ -173,7 +173,7 @@ async def test_mcp_javadoc_verifies_member_on_the_matching_release(monkeypatch):
     unrelated_index = AsyncMock()
     monkeypatch.setattr(references, "fetch", unrelated_index)
     scrape = AsyncMock()
-    monkeypatch.setattr(pages, "_scrape_cached", scrape)
+    monkeypatch.setattr(pages, "scrape_cached", scrape)
     async with Client(server.mcp) as client:
         reply = await client.call_tool("search", {"query": "Java 21 java.util.List.of"})
         result = reply.structured_content["results"][0]

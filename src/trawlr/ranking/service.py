@@ -18,5 +18,5 @@ _reranker = rerank.load_reranker(
 RERANK_NAME = _reranker.name
 
 
-async def _rerank_scored(query: str, documents: list[str]) -> list[tuple[int, float]]:
+async def rerank_scored(query: str, documents: list[str]) -> list[tuple[int, float]]:
     return await rerank.rerank_scored(query, documents)

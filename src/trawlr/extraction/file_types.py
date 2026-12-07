@@ -2,14 +2,14 @@
 
 import mimetypes
 from urllib.parse import urlparse
-def _content_type_without_charset(content_type: str | None) -> str | None:
+def content_type_without_charset(content_type: str | None) -> str | None:
     if not content_type:
         return None
     return content_type.split(";", 1)[0].strip().lower() or None
 
 
-def _guess_file_type(url: str, content_type: str | None) -> str:
-    normalized_content_type = _content_type_without_charset(content_type)
+def guess_file_type(url: str, content_type: str | None) -> str:
+    normalized_content_type = content_type_without_charset(content_type)
     suffix = (urlparse(url).path.rsplit(".", 1)[-1].lower() if "." in urlparse(url).path else "")
 
     if normalized_content_type == "application/pdf" or suffix == "pdf":
@@ -44,7 +44,7 @@ def _guess_file_type(url: str, content_type: str | None) -> str:
     if normalized_content_type and normalized_content_type.startswith("text/"):
         return "text"
     guessed_type, _ = mimetypes.guess_type(url)
-    guessed_type = _content_type_without_charset(guessed_type)
+    guessed_type = content_type_without_charset(guessed_type)
     if guessed_type and guessed_type.startswith("text/"):
         return "text"
     return "unknown"

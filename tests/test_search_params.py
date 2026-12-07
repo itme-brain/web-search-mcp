@@ -10,8 +10,8 @@ from trawlr.http import validators
 pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
-PATCH_SCRAPE = "trawlr.storage.pages._scrape"
-PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
+PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
+PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -325,7 +325,7 @@ def test_dedup_unresponsive_engines_handles_list_and_dict_shapes():
         [""],                    # empty engine, skip
         "not-a-shape",           # not a list/tuple/dict, skip
     ]
-    result = server_module._dedup_unresponsive_engines(entries)
+    result = server_module.dedup_unresponsive_engines(entries)
     assert result == [
         ("google", "CAPTCHA"),
         ("brave", "HTTP 503"),

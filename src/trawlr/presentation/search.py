@@ -3,7 +3,7 @@
 import asyncio
 import time
 
-from trawlr.common import _warning
+from trawlr.common import make_warning
 from trawlr.config import freshness as freshness_config
 from trawlr.config.settings import RERANK_MODEL
 from trawlr.http import urls as url_utils
@@ -45,7 +45,7 @@ def empty_response(
             "reranker": {"name": RERANK_NAME, "model": RERANK_MODEL},
             "semantic_hits": 0,
             "degraded": degraded,
-            "warnings": warnings or [_warning("no_results", search_backend, query)],
+            "warnings": warnings or [make_warning("no_results", search_backend, query)],
             "timings_ms": {**timings_ms, "total": int((time.monotonic() - started) * 1000)},
         },
     }

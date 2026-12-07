@@ -1,6 +1,5 @@
 """Environment-backed settings and shared constants."""
 
-import re
 from typing import Literal
 from zoneinfo import ZoneInfo
 
@@ -51,17 +50,11 @@ MAX_CANDIDATES = settings.max_candidates
 MAX_PDF_BYTES = settings.max_pdf_bytes
 MAX_TEXT_BYTES = settings.max_text_bytes
 
-_HTTP_TIMEOUT = max(REQUEST_TIMEOUT // 2, 10)
-_MAX_CONTENT_CHARS = 20000
-_TITLE_DEDUP_THRESHOLD = 97.0
-_CHUNK_GAP = "\n\n[…]\n\n"
-_MAX_MAP_URLS = 50
-_SNIFF_MAX_BYTES = 8192
-_DOWNLOAD_CHUNK_BYTES = 65536
-_MIN_RELEVANCE_SCORE = 0.05
-
-VALID_TIME_RANGES = frozenset({"day", "week", "month", "year"})
-
-_WHITESPACE = re.compile(r"\s+")
-_PILCROW_LINK = re.compile(r"\[¶\]\([^)]*\)")
-_MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\([^)]+\)")
+HTTP_TIMEOUT = max(REQUEST_TIMEOUT // 2, 10)
+MAX_CONTENT_CHARS = 20000
+TITLE_DEDUP_THRESHOLD = 97.0
+CHUNK_GAP = "\n\n[…]\n\n"
+MAX_MAP_URLS = 50
+SNIFF_MAX_BYTES = 8192
+DOWNLOAD_CHUNK_BYTES = 65536
+MIN_RELEVANCE_SCORE = 0.05

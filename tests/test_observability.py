@@ -35,8 +35,8 @@ async def test_search_response_has_request_id_and_records_metrics():
 
     with (
         patch("trawlr.discovery.searxng.search", search_mock),
-        patch("trawlr.storage.pages._scrape", scrape_mock),
-        patch("trawlr.ranking.service._rerank_scored", rerank_mock),
+        patch("trawlr.storage.pages.scrape_page", scrape_mock),
+        patch("trawlr.ranking.service.rerank_scored", rerank_mock),
     ):
         payload = await server_module.search_impl("observability query", num_results=1)
 

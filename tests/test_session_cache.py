@@ -9,8 +9,8 @@ from tests.conftest import SCRAPE_CONTENT, URLS_A, URLS_B, make_search_results, 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
-PATCH_SCRAPE = "trawlr.storage.pages._scrape"
-PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
+PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
+PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
 
 URLS_C = [
     "https://example.com/c1",
@@ -545,7 +545,7 @@ async def test_cache_ttl_zero_disables_reads_and_writes():
     # A non-zero per-call override also gets short-circuited because the
     # cache itself is disabled — the intent of CACHE_TTL_S=0 is "no cache
     # anywhere", not "per-call defaults only". Failure-TTL writes from
-    # storage.pages._page_set passes `ttl=FAILURE_TTL_S`; when that resolves to 0
+    # storage.pages.page_set passes `ttl=FAILURE_TTL_S`; when that resolves to 0
     # (because CACHE_TTL_S=0 clamps FAILURE_TTL_S too), the write is
     # dropped. Simulate that here directly.
     await cache.set("k", {"v": 2}, ttl=0)

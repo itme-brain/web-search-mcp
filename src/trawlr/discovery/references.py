@@ -14,7 +14,7 @@ from lxml import html
 from trawlr.http import validators
 from trawlr.discovery import javadoc
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, plain_text
-from trawlr.discovery.sites import _same_site, sphinx_matches
+from trawlr.discovery.sites import same_site, sphinx_matches
 from trawlr.http.site import SiteFetchError, fetch
 from trawlr.ranking.terms import query_terms
 from trawlr.storage.cache import discovery_cache
@@ -146,7 +146,7 @@ def _page_symbols(url: str, title: str, source: ReferenceSource) -> set[str]:
 
 def _index_target(target: str, title: str, source: ReferenceSource) -> bool:
     path = urlsplit(target).path
-    if not _same_site(target, source.origin) or not path.startswith(source.prefixes):
+    if not same_site(target, source.origin) or not path.startswith(source.prefixes):
         return False
     if source.format == "perl-functions":
         return bool(re.fullmatch(rf"/(?:{_PERLDOC_VERSION}/)?functions/[\w-]+", path))

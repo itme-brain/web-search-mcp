@@ -5,10 +5,10 @@ import json
 
 import httpx
 
-from trawlr.common import _dedup_results, _filter_results_by_domain, _warning
+from trawlr.common import dedup_results, filter_results_by_domain, make_warning
 from trawlr.config import freshness as freshness_config
 from trawlr.config import routing
-from trawlr.config.settings import SEARXNG_URL, _HTTP_TIMEOUT, _MIN_RELEVANCE_SCORE
+from trawlr.config.settings import SEARXNG_URL, HTTP_TIMEOUT, MIN_RELEVANCE_SCORE
 from trawlr.discovery import federation
 from trawlr.http import urls as url_utils
 from trawlr.ranking import service as ranking_service
@@ -44,7 +44,7 @@ async def search(
     if engines:
         params["engines"] = ",".join(engines)
 
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         resp = await client.get(f"{SEARXNG_URL}/search", params=params)
         resp.raise_for_status()
         data = resp.json()
@@ -87,10 +87,10 @@ async def _coverage_sufficient(
         return False
     documents = ["\n".join((r.get("title", ""), r.get("content", ""))) for r in results]
     try:
-        scores = await ranking_service._rerank_scored(query, documents)
+        scores = await ranking_service.rerank_scored(query, documents)
     except Exception:
         return False  # Uncertain coverage should broaden retrieval.
-    relevant = [results[i] for i, score in scores if score >= _MIN_RELEVANCE_SCORE]
+    relevant = [results[i] for i, score in scores if score >= MIN_RELEVANCE_SCORE]
     return (
         len(relevant) >= max(4, requested * 2)
         and len({url_utils.domain_from_url(r.get("url", "")) for r in relevant}) >= domain_limit
@@ -133,13 +133,13 @@ async def collect_candidates(
             )
         except Exception as exc:
             step["failed"] = True
-            warnings.append(_warning("search_failed", "searxng", f"{search_query}: {exc}"))
+            warnings.append(make_warning("search_failed", "searxng", f"{search_query}: {exc}"))
             continue
         step["results"] = len(page["results"])
         groups.append(page["results"])
         unresponsive_engines.extend(page.get("unresponsive_engines", []))
-        candidates = _dedup_results([
-            result for result in _filter_results_by_domain(
+        candidates = dedup_results([
+            result for result in filter_results_by_domain(
                 federation.interleave(groups), include_domains, exclude_domains,
             )
             if source_quality.matches_source_types(result.get("url", ""), source_types)

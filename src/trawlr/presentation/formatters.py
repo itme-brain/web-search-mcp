@@ -68,7 +68,7 @@ def _tree_block(entries: list[dict]) -> str:
     return "\n".join(_tree_line(entry) for entry in entries)
 
 
-def _first_search_page(response: dict) -> dict:
+def first_search_page(response: dict) -> dict:
     """Budget one passage per leading result and a short preview for the rest."""
     def preview(text: str, limit: int) -> str:
         text = " ".join(text.split())
@@ -93,7 +93,7 @@ def _first_search_page(response: dict) -> dict:
     return response | {"results": results}
 
 
-def _format_search_results(response: dict) -> str:
+def format_search_results(response: dict) -> str:
     """Format search response as markdown for LLM consumption."""
     parts = [("query", response["query"])]
     if response.get("time_range"):
@@ -162,7 +162,7 @@ def _format_search_results(response: dict) -> str:
     return _render_markdown(sections)
 
 
-def _format_map_results(response: dict) -> str:
+def format_map_results(response: dict) -> str:
     """Format map response as a site tree."""
     sections: list[str] = []
     meta = response.get("meta", {})

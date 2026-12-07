@@ -3,12 +3,12 @@ from trawlr.extraction import text_utils
 from trawlr.http import urls as url_utils, validators
 
 _normalize_url = url_utils.normalize_url
-_dedup_results = server_module._dedup_results
+dedup_results = server_module.dedup_results
 _dedup_chunks = text_utils.dedup_chunks
-_diversify_ranked_entries = server_module._diversify_ranked_entries
+diversify_ranked_entries = server_module.diversify_ranked_entries
 _chunk_text = text_utils.chunk_text
 _match_domain = validators.match_domain
-_filter_results_by_domain = server_module._filter_results_by_domain
+filter_results_by_domain = server_module.filter_results_by_domain
 
 
 def test_normalize_url_strips_tracking_params():
@@ -32,7 +32,7 @@ def test_dedup_results_removes_url_duplicates():
         {"url": "https://example.com/page", "title": "Duplicate"},
         {"url": "https://other.com/page", "title": "Different"},
     ]
-    deduped = _dedup_results(results)
+    deduped = dedup_results(results)
     assert len(deduped) == 2
     assert deduped[0]["title"] == "First"
     assert deduped[1]["title"] == "Different"
@@ -44,7 +44,7 @@ def test_dedup_results_removes_same_domain_same_title_duplicates():
         {"url": "https://example.com/post-2", "title": "Breaking News - Launch Day"},
         {"url": "https://other.com/post-3", "title": "Breaking News Launch Day"},
     ]
-    deduped = _dedup_results(results)
+    deduped = dedup_results(results)
     assert len(deduped) == 2
     assert deduped[0]["url"] == "https://example.com/post-1"
     assert deduped[1]["url"] == "https://other.com/post-3"
@@ -56,7 +56,7 @@ def test_dedup_results_removes_same_domain_fuzzy_title_duplicates():
         {"url": "https://example.com/post-2", "title": "Django ORM Guide 2026 Edition"},
         {"url": "https://example.com/post-3", "title": "Django ORM Guide for Beginners"},
     ]
-    deduped = _dedup_results(results)
+    deduped = dedup_results(results)
     assert len(deduped) == 2
     assert deduped[0]["url"] == "https://example.com/post-1"
     assert deduped[1]["url"] == "https://example.com/post-3"
@@ -67,7 +67,7 @@ def test_dedup_results_keeps_same_domain_distinct_titles():
         {"url": "https://example.com/models", "title": "Django ORM Models Guide"},
         {"url": "https://example.com/querysets", "title": "Django ORM QuerySets Guide"},
     ]
-    deduped = _dedup_results(results)
+    deduped = dedup_results(results)
     assert len(deduped) == 2
     assert deduped[0]["url"] == "https://example.com/models"
     assert deduped[1]["url"] == "https://example.com/querysets"
@@ -84,7 +84,7 @@ def test_filter_results_by_domain_handles_public_suffix_domains():
         {"url": "https://www.docs.service.example.co.uk/guide", "title": "Guide"},
         {"url": "https://other.example.com/page", "title": "Other"},
     ]
-    filtered = _filter_results_by_domain(results, ["example.co.uk"], [])
+    filtered = filter_results_by_domain(results, ["example.co.uk"], [])
     assert [item["url"] for item in filtered] == ["https://www.docs.service.example.co.uk/guide"]
 
 
@@ -148,5 +148,5 @@ def test_diversify_ranked_entries_interleaves_domains():
         {"url": "https://a.com/3"},
         {"url": "https://c.com/1"},
     ]
-    diversified = _diversify_ranked_entries([0, 1, 2, 3, 4], entries)
+    diversified = diversify_ranked_entries([0, 1, 2, 3, 4], entries)
     assert diversified[:5] == [0, 2, 4, 1, 3]

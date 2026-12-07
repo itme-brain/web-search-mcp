@@ -11,8 +11,8 @@ from tests.conftest import URLS_A, make_search_results, server_module
 pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
-PATCH_SCRAPE = "trawlr.storage.pages._scrape"
-PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
+PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
+PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
 PATCH_EXTRACT_URL_DOCUMENT = "trawlr.extraction.documents._extract_url_document"
 
 # Fields that are part of the structured dict for scripting access but
@@ -77,7 +77,7 @@ async def test_search_markdown_does_not_leak_metadata_fields():
 def test_search_markdown_separates_results_with_horizontal_rules():
     """Each result must be visually separated so the LLM reads them as
     distinct units rather than one flowing document."""
-    markdown = server_module._format_search_results({
+    markdown = server_module.format_search_results({
         "query": "q",
         "results": [
             {"rank": 1, "title": "A", "url": "https://a", "domain": "a", "content": "Alpha body."},
@@ -97,7 +97,7 @@ def test_search_markdown_separates_results_with_horizontal_rules():
 def test_search_markdown_marks_snippet_fallback_results():
     """When a page fails to scrape, the formatter should mark the
     snippet-fallback result so the LLM can tell full-text from snippet."""
-    markdown = server_module._format_search_results({
+    markdown = server_module.format_search_results({
         "query": "q",
         "results": [
             {"rank": 1, "title": "Full", "url": "https://a", "domain": "a",
@@ -115,7 +115,7 @@ def test_search_markdown_marks_snippet_fallback_results():
 
 
 def test_search_warning_lines_are_rendered_as_issues():
-    markdown = server_module._format_search_results({
+    markdown = server_module.format_search_results({
         "query": "web search tools tutorial",
         "results": [],
         "meta": {

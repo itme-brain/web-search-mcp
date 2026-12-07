@@ -4,9 +4,9 @@ import asyncio
 from collections import defaultdict
 import time
 
-from trawlr.common import _filter_results_by_domain
+from trawlr.common import filter_results_by_domain
 from trawlr.config import freshness as freshness_config
-from trawlr.config.settings import _CHUNK_GAP
+from trawlr.config.settings import CHUNK_GAP
 from trawlr.http import urls as url_utils
 from trawlr.ranking import source_quality
 from trawlr.storage import cache as cache_module
@@ -30,14 +30,14 @@ async def _append_vector_memory_entries(
         first = hits[0]
         url = first["url"]
         if (
-            not _filter_results_by_domain([first], include_domains, exclude_domains)
+            not filter_results_by_domain([first], include_domains, exclude_domains)
             or not source_quality.matches_source_types(url, source_types)
         ):
             continue
         entries.append({
             "title": first.get("title", "Untitled"),
             "url": url,
-            "content": _CHUNK_GAP.join(hit["text"] for hit in hits[:max_passages]),
+            "content": CHUNK_GAP.join(hit["text"] for hit in hits[:max_passages]),
             "scraped": True,
             "metadata": first.get("metadata") or {},
             "retrieval_source": "semantic_memory",
@@ -62,7 +62,7 @@ async def _append_page_memory_entries(
         normalized = url_utils.normalize_url(cached.get("url", ""))
         if (
             normalized in existing_urls
-            or not _filter_results_by_domain(
+            or not filter_results_by_domain(
                 [cached], include_domains, exclude_domains,
             )
             or not source_quality.matches_source_types(

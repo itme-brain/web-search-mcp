@@ -10,7 +10,7 @@ pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_FETCH_DOCUMENT = "trawlr.extraction.documents.fetch_document"
-PATCH_RERANK = "trawlr.ranking.service._rerank_scored"
+PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -86,7 +86,7 @@ async def test_search_returns_structured_json():
 
     with (
         patch(PATCH_SEARCH, search_mock),
-        patch("trawlr.storage.pages._scrape", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
+        patch("trawlr.storage.pages.scrape_page", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
         patch(PATCH_RERANK, rerank_mock),
     ):
         payload = await server_module.search_impl("test query", num_results=2)

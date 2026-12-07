@@ -18,7 +18,7 @@ from lxml import etree, html
 from trawlr.http import urls as url_utils
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, plain_text, public_url
 from trawlr.extraction.blocks import block_diagnostic
-from trawlr.extraction.html import _build_document_metadata, _extract_markdown
+from trawlr.extraction.html import build_document_metadata, extract_markdown
 from trawlr.http.site import AGENT, SiteFetchError, fetch, origin_of
 from trawlr.ranking.terms import query_terms
 from trawlr.storage.cache import discovery_cache
@@ -140,7 +140,7 @@ async def site_policy(origin: str) -> dict:
     return await discovery_cache.get_or_load(f"site:robots:{origin}", load)
 
 
-def _same_site(url: str, origin: str) -> bool:
+def same_site(url: str, origin: str) -> bool:
     if not public_url(url):
         return False
     try:
@@ -168,7 +168,7 @@ def _sphinx_index(root, base_url: str, origin: str) -> str | None:
         return None
     for action in root.xpath("//form/@action"):
         search_url = urljoin(base_url, action)
-        if urlsplit(search_url).path.endswith("/search.html") and _same_site(search_url, origin):
+        if urlsplit(search_url).path.endswith("/search.html") and same_site(search_url, origin):
             return urljoin(search_url, "searchindex.js")
     return None
 
@@ -176,7 +176,7 @@ def _sphinx_index(root, base_url: str, origin: str) -> str | None:
 async def sitemap_urls(origin: str, policy: dict) -> list[str]:
     async def load() -> dict:
         declared = [urljoin(origin + "/", url) for url in policy["sitemaps"]]
-        pending = deque(url for url in (declared or [origin + "/sitemap.xml"]) if _same_site(url, origin))
+        pending = deque(url for url in (declared or [origin + "/sitemap.xml"]) if same_site(url, origin))
         visited = set()
         urls = {}
         async with httpx.AsyncClient(trust_env=False) as client, asyncio.timeout(SITE_TIMEOUT):
@@ -198,13 +198,13 @@ async def sitemap_urls(origin: str, policy: dict) -> list[str]:
                     continue
                 if is_index:
                     for child in entries:
-                        if _same_site(child, origin) and child not in pending:
+                        if same_site(child, origin) and child not in pending:
                             pending.append(child)
                             if len(pending) >= 16:
                                 break
                 else:
                     for page in entries:
-                        if _same_site(page, origin) and allows(policy, page):
+                        if same_site(page, origin) and allows(policy, page):
                             urls.setdefault(url_utils.normalize_url(page), page)
                             if len(urls) >= MAX_SITEMAP_URLS:
                                 break
@@ -235,7 +235,7 @@ async def navigation(url: str, origin: str, policy: dict) -> dict:
         links = {}
         for anchor in anchors:
             href = urljoin(final_url, anchor.get("href").strip()).split("#", 1)[0]
-            if _same_site(href, origin) and allows(policy, href):
+            if same_site(href, origin) and allows(policy, href):
                 links.setdefault(url_utils.normalize_url(href), {"url": href, "title": plain_text(anchor.text_content(), 400)})
                 if len(links) >= _MAX_NAV_LINKS:
                     break
@@ -306,7 +306,7 @@ async def sphinx_matches(url: str, origin: str, policy: dict, terms: set[str]) -
                         symbol_matches[position] = symbol_matches.get(position, 0) + 1
     return [
         (page, title, hits, symbol_matches.get(position, 0)) for position, hits in matches.items()
-        for page, title in [documents[position]] if _same_site(page, origin) and allows(policy, page)
+        for page, title in [documents[position]] if same_site(page, origin) and allows(policy, page)
     ]
 
 
@@ -338,10 +338,10 @@ async def scrape_site_page(url: str, *, check_robots: bool = True) -> dict:
     if "text/plain" in content_type:
         content = body
     else:
-        content = await asyncio.to_thread(_extract_markdown, {"html": body})
+        content = await asyncio.to_thread(extract_markdown, {"html": body})
     return {
         "content": content,
-        "metadata": _build_document_metadata(body, content, requested_url=url, final_url=final_url),
+        "metadata": build_document_metadata(body, content, requested_url=url, final_url=final_url),
     }
 
 

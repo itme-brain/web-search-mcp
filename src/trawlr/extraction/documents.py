@@ -6,21 +6,21 @@ import httpx
 import magic
 
 from trawlr.config.settings import (
-    _SNIFF_MAX_BYTES, _HTTP_TIMEOUT, MAX_TEXT_BYTES, REQUEST_TIMEOUT,
+    SNIFF_MAX_BYTES, HTTP_TIMEOUT, MAX_TEXT_BYTES, REQUEST_TIMEOUT,
 )
-from trawlr.crawling.operations import _scrape
-from trawlr.extraction.file_types import _content_type_without_charset, _guess_file_type
-from trawlr.extraction.pdf import _extract_pdf_document
+from trawlr.crawling.operations import scrape_page
+from trawlr.extraction.file_types import content_type_without_charset, guess_file_type
+from trawlr.extraction.pdf import extract_pdf_document
 from trawlr.extraction.providers import wikimedia
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.http import policy as http_policy
 from trawlr.http import public
 from trawlr.storage.cache import KVCache
-from trawlr.storage.pages import _page_entry, _page_get, _page_set
+from trawlr.storage.pages import page_entry, page_get, page_set
 async def _head_content_type(url: str) -> str | None:
     try:
         async with public.open_stream(
-            url, method="HEAD", timeout=_HTTP_TIMEOUT,
+            url, method="HEAD", timeout=HTTP_TIMEOUT,
             headers=http_policy.browser_compatible_headers(),
         ) as (resp, _final_url):
             resp.raise_for_status()
@@ -33,36 +33,36 @@ async def _head_content_type(url: str) -> str | None:
 async def _sniff_content_type(url: str) -> str | None:
     try:
         async with public.open_stream(
-            url, timeout=_HTTP_TIMEOUT,
+            url, timeout=HTTP_TIMEOUT,
             headers={
                 **http_policy.identity_headers(),
-                "Range": f"bytes=0-{_SNIFF_MAX_BYTES - 1}",
+                "Range": f"bytes=0-{SNIFF_MAX_BYTES - 1}",
             },
         ) as (resp, _final_url):
             resp.raise_for_status()
             if resp.status_code != httpx.codes.PARTIAL_CONTENT:
                 return None
             try:
-                data = await public.read_bounded(resp, max_bytes=_SNIFF_MAX_BYTES)
+                data = await public.read_bounded(resp, max_bytes=SNIFF_MAX_BYTES)
             except public.ResponseTooLarge:
                 return None
         if not data:
             return None
         detected = magic.from_buffer(data, mime=True)
-        return _content_type_without_charset(detected)
+        return content_type_without_charset(detected)
     except (httpx.HTTPError, OSError, ValueError):
         return None
 
 
 async def _detect_file_type(url: str) -> tuple[str, str | None]:
     header_content_type = await _head_content_type(url)
-    content_type = _content_type_without_charset(header_content_type)
-    guessed_content_type = _content_type_without_charset(mimetypes.guess_type(url)[0])
+    content_type = content_type_without_charset(header_content_type)
+    guessed_content_type = content_type_without_charset(mimetypes.guess_type(url)[0])
     if content_type in {None, "application/octet-stream"}:
         content_type = guessed_content_type or content_type
     if content_type in {None, "application/octet-stream"}:
         content_type = await _sniff_content_type(url) or content_type
-    return _guess_file_type(url, content_type), content_type
+    return guess_file_type(url, content_type), content_type
 
 
 # ---------------------------------------------------------------------------
@@ -86,7 +86,7 @@ def _unsupported_file_document(url: str, file_type: str, content_type: str | Non
 
 
 async def _extract_web_document(url: str) -> dict:
-    result = await _scrape(url)
+    result = await scrape_page(url)
     content = result["content"]
     diagnostic = block_diagnostic(content, title=result.get("title"))
     if not content or diagnostic:
@@ -128,7 +128,7 @@ async def _extract_text_document(url: str, file_type: str) -> dict:
         return {
             "status": "ok",
             "url": url,
-            "content_type": _content_type_without_charset(resp.headers.get("content-type"))
+            "content_type": content_type_without_charset(resp.headers.get("content-type"))
             or mimetypes.guess_type(url)[0]
             or "text/plain",
             "file_type": file_type,
@@ -141,7 +141,7 @@ async def _extract_text_document(url: str, file_type: str) -> dict:
 
 async def fetch_document(url: str, cache: KVCache) -> dict:
     """Fetch or reuse the complete cleaned document before choosing a display window."""
-    cached = await _page_get(url, cache)
+    cached = await page_get(url, cache)
     if cached is not None:
         return {**cached, "cached": True}
 
@@ -154,7 +154,7 @@ async def fetch_document(url: str, cache: KVCache) -> dict:
             if file_type == "html":
                 extracted = await _extract_web_document(url)
             elif file_type == "pdf":
-                extracted = await _extract_pdf_document(url, content_type)
+                extracted = await extract_pdf_document(url, content_type)
             elif file_type in _LOCAL_EXTRACT_TYPES:
                 extracted = await _extract_text_document(url, file_type)
             else:
@@ -177,7 +177,7 @@ async def fetch_document(url: str, cache: KVCache) -> dict:
         # re-sniff/reclassify the same resource.
         raw = extracted.get("content", "")
         total_chars = extracted.get("total_chars", len(raw))
-        cached_entry = _page_entry(
+        cached_entry = page_entry(
             url=url,
             content=raw,
             title=extracted.get("title"),
@@ -189,7 +189,7 @@ async def fetch_document(url: str, cache: KVCache) -> dict:
         # Preserve the upstream's total_chars (e.g. local text documents
         # that know their own length) rather than deriving from content.
         cached_entry["total_chars"] = total_chars
-        await _page_set(url, cached_entry, cache)
+        await page_set(url, cached_entry, cache)
         extracted["total_chars"] = total_chars
 
     extracted.setdefault("total_chars", 0)

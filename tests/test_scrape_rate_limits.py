@@ -60,14 +60,14 @@ async def test_rate_limit_covers_other_paths_but_not_other_hosts(monkeypatch):
     }}
     scrape = AsyncMock(return_value=limited)
     monkeypatch.setattr(operations, "_scrape_impl", scrape)
-    await operations._scrape("https://blocked.example/a")
-    second = await operations._scrape("https://blocked.example/b")
+    await operations.scrape_page("https://blocked.example/a")
+    second = await operations.scrape_page("https://blocked.example/b")
     assert scrape.await_count == 1
     assert second["metadata"]["diagnostic"] == "rate_limited"
-    await operations._scrape("https://other.example/a")
+    await operations.scrape_page("https://other.example/a")
     assert scrape.await_count == 2
     clock[0] += 121
-    await operations._scrape("https://blocked.example/b")
+    await operations.scrape_page("https://blocked.example/b")
     assert scrape.await_count == 3
 
 
@@ -85,18 +85,18 @@ async def test_same_host_fetches_are_serialized(monkeypatch):
         return {"content": "ok", "metadata": {}}
 
     monkeypatch.setattr(operations, "_scrape_impl", scrape)
-    await asyncio.gather(*(operations._scrape(f"https://same.example/{i}") for i in range(4)))
+    await asyncio.gather(*(operations.scrape_page(f"https://same.example/{i}") for i in range(4)))
     assert peak == 1
 
 
 @pytest.mark.asyncio
 async def test_cache_preserves_origin_failure_diagnostic(monkeypatch):
-    monkeypatch.setattr(pages, "_scrape", AsyncMock(return_value={
+    monkeypatch.setattr(pages, "scrape_page", AsyncMock(return_value={
         "content": "Too Many Requests", "metadata": {
             "diagnostic": "rate_limited", "http_status": 429,
         },
     }))
-    result = await pages._scrape_cached("https://limited.example/page", cache.page_cache)
+    result = await pages.scrape_cached("https://limited.example/page", cache.page_cache)
     assert result["status"] == "error"
     assert result["metadata"]["diagnostic"] == "rate_limited"
     assert result["metadata"]["http_status"] == 429
@@ -105,7 +105,7 @@ async def test_cache_preserves_origin_failure_diagnostic(monkeypatch):
 @pytest.mark.asyncio
 async def test_extract_preserves_rate_limit_details(monkeypatch):
     metadata = {"diagnostic": "rate_limited", "http_status": 429, "retry_after_seconds": 120}
-    monkeypatch.setattr(documents, "_scrape", AsyncMock(return_value={
+    monkeypatch.setattr(documents, "scrape_page", AsyncMock(return_value={
         "content": None, "metadata": metadata,
     }))
     result = await documents._extract_web_document("https://limited.example/page")
@@ -121,7 +121,7 @@ async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(
                      "content": "Useful article snippet about Python asyncio semaphores."}],
         "unresponsive_engines": [],
     }))
-    monkeypatch.setattr(pages, "_scrape", AsyncMock(return_value={
+    monkeypatch.setattr(pages, "scrape_page", AsyncMock(return_value={
         "content": None, "metadata": {"diagnostic": "rate_limited", "http_status": 429,
                                       "retry_after_seconds": 120, "error": "HTTP 429"},
     }))

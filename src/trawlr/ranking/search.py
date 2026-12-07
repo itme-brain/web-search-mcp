@@ -3,8 +3,8 @@
 from collections import defaultdict
 import logging
 
-from trawlr.common import _diversify_ranked_entries, _warning
-from trawlr.config.settings import _MIN_RELEVANCE_SCORE
+from trawlr.common import diversify_ranked_entries, make_warning
+from trawlr.config.settings import MIN_RELEVANCE_SCORE
 from trawlr.discovery import references
 from trawlr.extraction import text_utils
 from trawlr.ranking import evidence
@@ -32,10 +32,10 @@ async def rank_candidates(
         for result in results
     ]
     try:
-        scored = await ranking_service._rerank_scored(query, documents)
+        scored = await ranking_service.rerank_scored(query, documents)
     except Exception as exc:
         log.warning("candidate rerank failed query=%r err=%s", query, exc)
-        warnings.append(_warning("candidate_rerank_failed", RERANK_NAME, str(exc)))
+        warnings.append(make_warning("candidate_rerank_failed", RERANK_NAME, str(exc)))
         return results, True
     scores = {idx: score for idx, score in scored}
     entries = results
@@ -47,7 +47,7 @@ async def rank_candidates(
         reverse=True,
     )
     ranked = source_quality.diversify_by_source_type(
-        _diversify_ranked_entries(ranked, entries), entries,
+        diversify_ranked_entries(ranked, entries), entries,
     )
     return [results[idx] for idx in ranked], False
 
@@ -75,10 +75,10 @@ async def rank_passages(
     rerank_failed = False
     degraded = False
     try:
-        scored = await ranking_service._rerank_scored(query, documents)
+        scored = await ranking_service.rerank_scored(query, documents)
     except Exception as exc:
         log.warning("rerank failed query=%r err=%s", query, exc)
-        warnings.append(_warning("rerank_failed", RERANK_NAME, str(exc)))
+        warnings.append(make_warning("rerank_failed", RERANK_NAME, str(exc)))
         degraded = True
         rerank_failed = True
         scored = []
@@ -107,15 +107,15 @@ async def rank_passages(
         filtered_idxs = []
         for eidx in ranked_entry_idxs:
             score = entry_best.get(eidx)
-            if score is not None and score < _MIN_RELEVANCE_SCORE and not references.strong_match(entries[eidx]):
+            if score is not None and score < MIN_RELEVANCE_SCORE and not references.strong_match(entries[eidx]):
                 noise_count += 1
                 continue
             filtered_idxs.append(eidx)
         ranked_entry_idxs = filtered_idxs
         if noise_count:
-            warnings.append(_warning("low_relevance_filtered", RERANK_NAME, f"{noise_count} result(s) dropped below relevance threshold"))
+            warnings.append(make_warning("low_relevance_filtered", RERANK_NAME, f"{noise_count} result(s) dropped below relevance threshold"))
     ranked_entry_idxs.sort(key=lambda idx: references.strong_match(entries[idx]), reverse=True)
     ranked_entry_idxs = source_quality.diversify_by_source_type(
-        _diversify_ranked_entries(ranked_entry_idxs, entries), entries
+        diversify_ranked_entries(ranked_entry_idxs, entries), entries
     )[:num_results]
     return ranked_entry_idxs, entry_chunks, len(all_chunks), degraded, rerank_failed

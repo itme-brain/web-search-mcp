@@ -4,9 +4,10 @@ from io import BytesIO
 
 
 from trawlr.http import urls as url_utils
-from trawlr.config.settings import MAX_PDF_BYTES, REQUEST_TIMEOUT, _DOWNLOAD_CHUNK_BYTES, _WHITESPACE
-from trawlr.extraction.file_types import _content_type_without_charset
-from trawlr.extraction.html import _detect_language
+from trawlr.config.settings import MAX_PDF_BYTES, REQUEST_TIMEOUT, DOWNLOAD_CHUNK_BYTES
+from trawlr.extraction.text_utils import WHITESPACE
+from trawlr.extraction.file_types import content_type_without_charset
+from trawlr.extraction.html import detect_language
 from trawlr.http import policy as http_policy
 from trawlr.http import public
 
@@ -35,7 +36,7 @@ def _build_pdf_metadata(reader, content: str) -> dict:
             value = _clean_pdf_metadata_value(getattr(document_info, source_key, None))
             if value:
                 metadata[target_key] = value
-    language = _detect_language(content)
+    language = detect_language(content)
     if language:
         metadata["language"] = language
     return {k: v for k, v in metadata.items() if v is not None}
@@ -46,8 +47,8 @@ async def _download_document_bytes(url: str, *, max_bytes: int) -> tuple[bytes, 
         url, timeout=REQUEST_TIMEOUT, headers=http_policy.identity_headers(),
     ) as (resp, final_url):
         resp.raise_for_status()
-        data = await public.read_bounded(resp, max_bytes=max_bytes, chunk_size=_DOWNLOAD_CHUNK_BYTES)
-        return data, _content_type_without_charset(resp.headers.get("content-type")), final_url
+        data = await public.read_bounded(resp, max_bytes=max_bytes, chunk_size=DOWNLOAD_CHUNK_BYTES)
+        return data, content_type_without_charset(resp.headers.get("content-type")), final_url
 
 
 def _get_pdf_reader_cls():
@@ -71,13 +72,13 @@ def _extract_pdf_markdown(reader) -> str:
             page_text = page.extract_text()
         if not page_text:
             continue
-        page_text = _WHITESPACE.sub(" ", page_text).strip()
+        page_text = WHITESPACE.sub(" ", page_text).strip()
         if page_text:
             page_sections.append(f"## Page {index}\n\n{page_text}")
     return "\n\n".join(page_sections)
 
 
-async def _extract_pdf_document(url: str, content_type: str | None) -> dict:
+async def extract_pdf_document(url: str, content_type: str | None) -> dict:
     pdf_bytes, response_content_type, final_url = await _download_document_bytes(
         url, max_bytes=MAX_PDF_BYTES,
     )

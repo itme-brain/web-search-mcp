@@ -6,8 +6,8 @@ import re
 import time
 
 from trawlr.http import urls as url_utils
-from trawlr.crawling.operations import _scrape
-from trawlr.extraction.html import _content_hash
+from trawlr.crawling.operations import scrape_page
+from trawlr.extraction.html import hash_content
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.storage import cache as cache_module
 from trawlr.storage.cache import KVCache
@@ -62,7 +62,7 @@ def _is_login_wall(content: str | None) -> bool:
     return len(_LOGIN_WALL_RE.findall(content)) >= _LOGIN_WALL_MIN_HITS
 
 
-async def _scrape_cached(
+async def scrape_cached(
     url: str, cache: KVCache, *, max_age_seconds: int | None = None,
     fetch_page: Callable[[str], Awaitable[dict]] | None = None,
 ) -> dict:
@@ -79,7 +79,7 @@ async def _scrape_cached(
     Blocks CAPTCHA walls / error shells from crowding the cache.
     """
     key = url_utils.normalize_url(url)
-    existing = await _page_get(url, cache)
+    existing = await page_get(url, cache)
     if existing is not None:
         retrieved_at = existing.get("retrieved_at")
         fresh_enough = (
@@ -94,7 +94,7 @@ async def _scrape_cached(
             return existing
         log.info("page cache stale url=%s max_age_seconds=%s", url, max_age_seconds)
         await cache.delete(key)
-    result = await (fetch_page or _scrape)(url)
+    result = await (fetch_page or scrape_page)(url)
     content = result.get("content")
     metadata = result.get("metadata") or {}
     # Length/auth/CAPTCHA/paywall gates — only applied at speculative
@@ -106,22 +106,22 @@ async def _scrape_cached(
         log.info("scrape rejected url=%s reason=%s", url, diagnostic)
         metadata = {**metadata, "diagnostic": diagnostic}
         content = None
-    entry = _page_entry(
+    entry = page_entry(
         url=url,
         content=content,
         title=result.get("title"),
         metadata=metadata,
     )
-    await _page_set(url, entry, cache)
+    await page_set(url, entry, cache)
     return entry
 
 
-async def _page_set(url: str, entry: dict, cache: KVCache) -> None:
+async def page_set(url: str, entry: dict, cache: KVCache) -> None:
     """Write a page entry, aliasing when content_hash already seen.
 
     If another URL has already cached a page with this exact content,
     write a lightweight alias entry instead of a duplicate full entry.
-    Dangling detection happens on read via _page_get.
+    Dangling detection happens on read via page_get.
 
     Failed/rejected entries (status != "ok") get FAILURE_TTL_S so
     transient upstream issues recover quickly instead of being cached
@@ -158,7 +158,7 @@ async def _page_set(url: str, entry: dict, cache: KVCache) -> None:
     await cache_module.content_alias.set(content_hash, key)
 
 
-async def _page_get(url: str, cache: KVCache) -> dict | None:
+async def page_get(url: str, cache: KVCache) -> dict | None:
     """Read a page entry, dereferencing aliases and detecting dangling.
 
     An alias entry (`{alias, content_hash}`) is resolved against the
@@ -195,7 +195,7 @@ def _reject_cached_block(entry: dict) -> dict:
             "error": diagnostic, "metadata": {**(entry.get("metadata") or {}), "diagnostic": diagnostic}}
 
 
-def _page_entry(
+def page_entry(
     *,
     url: str,
     content: str | None,
@@ -226,11 +226,11 @@ def _page_entry(
     }
     if status != "ok":
         envelope["error"] = metadata.get("error") or metadata.get("diagnostic") or "extraction failed"
-    # Internal-only field: content fingerprint used by _page_set /
-    # _page_get for exact-dupe aliasing. Prefixed with '_' so it never
+    # Internal-only field: content fingerprint used by page_set /
+    # page_get for exact-dupe aliasing. Prefixed with '_' so it never
     # gets confused with caller-facing metadata fields. Stripped from
     # the response in tool implementations when building structured_content
     # payload.
     if content and status == "ok":
-        envelope["_content_hash"] = _content_hash(content)
+        envelope["_content_hash"] = hash_content(content)
     return envelope

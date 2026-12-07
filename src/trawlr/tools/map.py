@@ -7,10 +7,10 @@ from urllib.parse import urlsplit, urlunsplit
 import uuid
 
 from trawlr import observability
-from trawlr.common import _warning
+from trawlr.common import make_warning
 from trawlr.http import urls as url_utils
-from trawlr.config.settings import _MAX_MAP_URLS
-from trawlr.crawling.operations import _crawl_url_in_scope
+from trawlr.config.settings import MAX_MAP_URLS
+from trawlr.crawling.operations import url_in_scope
 from trawlr.discovery import sites
 from trawlr.http import validators
 from trawlr.http.site import origin_of
@@ -40,7 +40,7 @@ async def map_impl(
     """Outline one site or subtree from public navigation and sitemaps."""
     root_url = (await validators.validate_public_urls([url], maximum=1))[0]
     request_id = uuid.uuid4().hex
-    max_urls = validators.validate_positive_int("max_urls", max_urls, maximum=_MAX_MAP_URLS)
+    max_urls = validators.validate_positive_int("max_urls", max_urls, maximum=MAX_MAP_URLS)
     include_patterns = validators.normalize_glob_patterns(include_patterns, field_name="include_patterns")
     started = time.monotonic()
     warnings: list[dict] = []
@@ -54,7 +54,7 @@ async def map_impl(
 
     def add(candidate: str, title: str | None, parent: str):
         nonlocal limit_reached
-        if not _crawl_url_in_scope(
+        if not url_in_scope(
             candidate, root_url=root_url, same_domain_only=True, include_patterns=include_patterns,
         ):
             return
@@ -75,7 +75,7 @@ async def map_impl(
             add(link["url"], link.get("title") or sites.page_label(link["url"]), parent)
 
     def warn(source: str, error: BaseException) -> None:
-        warnings.append(_warning("link_discovery_failed", source, str(error) or type(error).__name__))
+        warnings.append(make_warning("link_discovery_failed", source, str(error) or type(error).__name__))
 
     try:
         origin = origin_of(root_url)

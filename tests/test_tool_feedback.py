@@ -8,7 +8,7 @@ from tests.conftest import make_search_results
 from trawlr.config.freshness import filter_dated_entries
 from trawlr.crawling import operations
 from trawlr.extraction.blocks import block_diagnostic
-from trawlr.presentation.formatters import _format_search_results
+from trawlr.presentation.formatters import format_search_results
 from trawlr.storage import cache
 from trawlr.tools import search
 from trawlr.tools import evidence as evidence_tool
@@ -42,7 +42,7 @@ async def test_dated_search_recovers_from_news_captcha_without_relaxing_dates(mo
         item["publishedDate"] = date.isoformat() if date else None
     upstream = AsyncMock(side_effect=[{"results": [], "unresponsive_engines": [["bing news", "CAPTCHA"]]}, payload])
     monkeypatch.setattr(searxng, "search", upstream)
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": BODY}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": BODY}))
     result = await search.search_impl("latest Python announcement", num_results=1, time_range="week")
     assert [r["url"] for r in result["results"]] == ["https://source0.example/doc"]
     assert upstream.call_args_list[0].kwargs["time_range"] == "week"
@@ -58,7 +58,7 @@ async def test_recovered_fetch_failure_is_warning_without_retry_signal(monkeypat
     ])))
     async def scrape(url, *args, **kwargs):
         return {"content": None, "metadata": {"http_status": 403}} if "blocked" in url else {"content": BODY}
-    monkeypatch.setattr(pages, "_scrape_cached", scrape)
+    monkeypatch.setattr(pages, "scrape_cached", scrape)
     result = await search.search_impl("Python asyncio documentation", num_results=2)
     assert len(result["results"]) == 2
     assert not result["meta"]["degraded"]
@@ -69,7 +69,7 @@ async def test_recovered_fetch_failure_is_warning_without_retry_signal(monkeypat
 @pytest.mark.asyncio
 async def test_unrecovered_fetch_failure_recommends_retry(monkeypatch):
     monkeypatch.setattr(searxng, "search", AsyncMock(return_value=make_search_results(["https://blocked.example/a"])))
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": None}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": None}))
     result = await search.search_impl("Python asyncio documentation", num_results=3)
     assert result["meta"]["degraded"]
     assert any("retry" in action.lower() for action in result["meta"]["next_actions"])
@@ -104,7 +104,7 @@ def test_articles_about_cloudflare_are_not_rejected():
 
 
 def test_search_passages_from_snippets_are_labelled_as_snippets():
-    text = _format_search_results({"query": "test", "meta": {}, "results": [{
+    text = format_search_results({"query": "test", "meta": {}, "results": [{
         "title": "Article", "url": "https://example.com", "rank": 1,
         "scraped": False, "passages": [{"text": "Search snippet evidence", "citation": "1.1"}],
     }]})

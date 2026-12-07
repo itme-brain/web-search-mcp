@@ -53,7 +53,7 @@ async def test_inadequate_primary_broadens(monkeypatch, cause):
     upstream = AsyncMock(side_effect=[first, candidates()])
     monkeypatch.setattr(searxng, "search", upstream)
     if cause == "irrelevant":
-        monkeypatch.setattr(ranking_service, "_rerank_scored", AsyncMock(return_value=[(i, 0.001) for i in range(8)]))
+        monkeypatch.setattr(ranking_service, "rerank_scored", AsyncMock(return_value=[(i, 0.001) for i in range(8)]))
     kwargs = {"exclude_domains": ["excluded.example"]} if cause == "filtered" else {}
     _, steps = await collect(**kwargs)
     assert upstream.await_count == 2
@@ -108,7 +108,7 @@ async def test_failed_fetches_are_replaced_and_snippets_retained(monkeypatch):
         {"content": "Accepted page " * 30},
         {"content": "Replacement page " * 30},
     ])
-    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    monkeypatch.setattr(pages, "scrape_cached", scraped)
     entries, attempts, warnings = await search_fetch.scrape_entries(candidates(8)["results"], 2, policy_for(None))
     assert attempts == 3
     assert scraped.await_count == 3
@@ -124,7 +124,7 @@ async def test_failed_fetches_are_replaced_and_snippets_retained(monkeypatch):
 async def test_fetch_failure_storm_is_bounded(monkeypatch, cap):
     monkeypatch.setattr(search_fetch, "MAX_SCRAPE", cap)
     scraped = AsyncMock(side_effect=RuntimeError("crawler unavailable"))
-    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    monkeypatch.setattr(pages, "scrape_cached", scraped)
     _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], 3, policy_for(None))
     assert attempts == min(cap, 6)
     assert scraped.await_count == min(cap, 6)
@@ -134,7 +134,7 @@ async def test_fetch_failure_storm_is_bounded(monkeypatch, cap):
 @pytest.mark.parametrize("target", [1, 2, 3])
 async def test_successful_fetches_stop_at_target(monkeypatch, target):
     scraped = AsyncMock(return_value={"content": "Useful content " * 30})
-    monkeypatch.setattr(pages, "_scrape_cached", scraped)
+    monkeypatch.setattr(pages, "scrape_cached", scraped)
     _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], target, policy_for(None))
     assert attempts == scraped.await_count == target
 
@@ -170,7 +170,7 @@ async def test_all_engine_requests_failing_reports_degraded(monkeypatch):
 @pytest.mark.asyncio
 async def test_documentation_date_filter_keeps_topic_and_excludes_unknown_dates(monkeypatch):
     monkeypatch.setattr(searxng, "search", AsyncMock(return_value=candidates()))
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": "Documentation text " * 30}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": "Documentation text " * 30}))
     result = await search.search_impl("Python asyncio API documentation", num_results=2, time_range="month")
     assert result["meta"]["intent"] == "technical_documentation"
     assert result["meta"]["retrieval_steps"][0]["engines"] == ["bing", "yandex"]

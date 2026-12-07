@@ -28,9 +28,9 @@ from trawlr.config.settings import (
 )
 from trawlr.ranking.service import RERANK_NAME
 from trawlr.presentation.formatters import (
-    _format_map_results,
-    _first_search_page,
-    _format_search_results,
+    format_map_results,
+    first_search_page,
+    format_search_results,
 )
 from trawlr.tools.search import search_impl
 from trawlr.tools.map import map_impl
@@ -72,7 +72,7 @@ def _semantic_status() -> dict:
         "top_k": semantic.TOP_K,
         "min_score": semantic.MIN_SCORE,
         "max_chunks_per_page": semantic.MAX_CHUNKS_PER_PAGE,
-        "index_name": semantic._INDEX_NAME,
+        "index_name": semantic.INDEX_NAME,
     }
 
 
@@ -265,13 +265,13 @@ async def search(
         include_domains=include_domains,
         exclude_domains=exclude_domains,
     )
-    return _tool_result(_first_search_page(response), _format_search_results)
+    return _tool_result(first_search_page(response), format_search_results)
 
 
 @mcp.tool(output_schema=None, annotations=READ_ONLY_OPEN_WORLD)
 async def map(url: Url) -> ToolResult:
     """Outline the pages under a site URL."""
-    return _tool_result(await map_impl(url), _format_map_results)
+    return _tool_result(await map_impl(url), format_map_results)
 
 
 @mcp.tool(output_schema=None, annotations=READ_ONLY_OPEN_WORLD)

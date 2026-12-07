@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import httpx
 
-from trawlr.common import _dedup_results, _filter_results_by_domain, _warning
+from trawlr.common import dedup_results, filter_results_by_domain, make_warning
 from trawlr.http import urls as url_utils
 from trawlr.http import validators
 from trawlr.config import freshness, routing
@@ -169,7 +169,7 @@ async def _dispatch(
         error = provider.classify_error(exc)
         step.update(failed=True, error=error.kind)
         kind = "provider_skipped" if error.kind in {"cooldown", "local_rate_limit"} else "search_failed"
-        return [], step, _warning(kind, provider.name, f"{error.kind}: {error}")
+        return [], step, make_warning(kind, provider.name, f"{error.kind}: {error}")
     step["results"] = len(results)
     return results, step, None
 
@@ -214,8 +214,8 @@ async def collect(
             steps.append(step)
             if warning:
                 warnings.append(warning)
-        merged = _filter_results_by_domain(interleave(groups), include_domains, exclude_domains)
-        return _dedup_results([
+        merged = filter_results_by_domain(interleave(groups), include_domains, exclude_domains)
+        return dedup_results([
             result for result in merged if source_quality.matches_source_types(result["url"], source_types)
         ])
 
@@ -254,5 +254,5 @@ async def collect(
         detail = "No configured provider supports this scope"
         if headlines and not any(provider.supports_headlines for provider in PROVIDERS):
             detail = "Headline discovery requires publisher feeds in SEARCH_RSS_FEEDS"
-        warnings.append(_warning("no_matching_provider", "federation", detail))
+        warnings.append(make_warning("no_matching_provider", "federation", detail))
     return results[:candidate_budget], steps, warnings, bool(steps) and all(step["failed"] for step in steps)

@@ -43,7 +43,7 @@ _MODEL_KEY = hashlib.sha256(
     ]).encode()
 ).hexdigest()[:12]
 _KEY_PREFIX = f"trawlr:semantic:{_MODEL_KEY}:chunk:"
-_INDEX_NAME = f"trawlr:semantic:idx:{_MODEL_KEY}"
+INDEX_NAME = f"trawlr:semantic:idx:{_MODEL_KEY}"
 _MODEL: Any | None = None
 _MODEL_LOCK: asyncio.Lock | None = None
 _INDEX_READY = False
@@ -125,9 +125,9 @@ async def _ensure_index(dim: int) -> bool:
         _LAST_ERROR = f"unsupported semantic backend: {BACKEND}"
         return False
 
-    client = cache._get_client()
+    client = cache.get_client()
     try:
-        await client.execute_command("FT.INFO", _INDEX_NAME)
+        await client.execute_command("FT.INFO", INDEX_NAME)
         _INDEX_READY = True
         _INDEX_DIM = dim
         _LAST_ERROR = None
@@ -147,7 +147,7 @@ async def _ensure_index(dim: int) -> bool:
     try:
         await client.execute_command(
             "FT.CREATE",
-            _INDEX_NAME,
+            INDEX_NAME,
             "ON", "HASH",
             "PREFIX", "1", _KEY_PREFIX,
             "SCHEMA",
@@ -192,7 +192,7 @@ async def index_page(url: str, title: str, content: str, metadata: dict | None =
         return
     if not await _ensure_index(int(vectors.shape[1])):
         return
-    client = cache._get_client()  # internal service module; intentional shared Valkey connection
+    client = cache.get_client()  # internal service module; intentional shared Valkey connection
     normalized = url_utils.normalize_url(url)
     domain = url_utils.domain_from_url(url)
     pipe = client.pipeline()
@@ -218,11 +218,11 @@ async def index_page(url: str, title: str, content: str, metadata: dict | None =
 
 
 async def stats() -> dict[str, int | str | bool | None]:
-    client = cache._get_client()
+    client = cache.get_client()
     indexed_chunks = 0
     if ENABLED and _INDEX_READY:
         try:
-            info = await client.execute_command("FT.INFO", _INDEX_NAME)
+            info = await client.execute_command("FT.INFO", INDEX_NAME)
             if isinstance(info, list):
                 pairs = dict(zip(info[::2], info[1::2]))
                 indexed_chunks = int(pairs.get("num_docs", 0))
@@ -236,7 +236,7 @@ async def stats() -> dict[str, int | str | bool | None]:
         "top_k": TOP_K,
         "min_score": MIN_SCORE,
         "max_chunks_per_page": MAX_CHUNKS_PER_PAGE,
-        "index_name": _INDEX_NAME,
+        "index_name": INDEX_NAME,
         "index_ready": _INDEX_READY,
         "indexed_chunks": indexed_chunks,
         "last_result_count": _LAST_RESULT_COUNT,
@@ -255,12 +255,12 @@ async def search(query: str, *, top_k: int | None = None) -> list[dict]:
         return []
     if not await _ensure_index(int(qvec.shape[1])):
         return []
-    client = cache._get_client()
+    client = cache.get_client()
     limit = top_k or TOP_K
     try:
         response = await client.execute_command(
             "FT.SEARCH",
-            _INDEX_NAME,
+            INDEX_NAME,
             f"*=>[KNN {limit} @vector $query_vec AS distance]",
             "PARAMS", "2", "query_vec", _vector_blob(qvec[0]),
             "RETURN", "9",

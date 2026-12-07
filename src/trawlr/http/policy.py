@@ -16,7 +16,7 @@ import time
 import httpx
 
 from trawlr import __version__
-from trawlr.config.settings import _HTTP_TIMEOUT, settings
+from trawlr.config.settings import HTTP_TIMEOUT, settings
 
 log = logging.getLogger("trawlr")
 
@@ -59,7 +59,7 @@ async def _ensure_firefox_version() -> str:
         _cache["_fetched"] = True
         version = _FIREFOX_FALLBACK_VERSION
         try:
-            async with httpx.AsyncClient(timeout=min(_HTTP_TIMEOUT, 2)) as client:
+            async with httpx.AsyncClient(timeout=min(HTTP_TIMEOUT, 2)) as client:
                 resp = await client.get(_FIREFOX_VERSIONS_URL)
                 resp.raise_for_status()
                 data = resp.json()

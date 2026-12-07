@@ -12,7 +12,7 @@ import uuid
 from datetime import datetime, timezone
 
 from trawlr import observability
-from trawlr.common import _dedup_unresponsive_engines, _warning
+from trawlr.common import dedup_unresponsive_engines, make_warning
 from trawlr.config import freshness as freshness_config
 from trawlr.config import routing
 from trawlr.config import search as search_config
@@ -125,9 +125,9 @@ async def search_impl(
     results = results[:candidate_budget]
     exact_reference = any(map(references.strong_match, results))
 
-    for engine, reason in _dedup_unresponsive_engines(unresponsive_engines):
+    for engine, reason in dedup_unresponsive_engines(unresponsive_engines):
         detail = f"{engine}: {reason}" if reason else engine
-        warnings.append(_warning("engine_unresponsive", "searxng", detail))
+        warnings.append(make_warning("engine_unresponsive", "searxng", detail))
 
     timings_ms["search"] = int((time.monotonic() - search_started) * 1000)
 
@@ -191,7 +191,7 @@ async def search_impl(
     if window:
         entries, date_filter = freshness_config.filter_dated_entries(entries, window)
         if date_filter["excluded_undated"] or date_filter["excluded_outside_window"]:
-            warnings.append(_warning(
+            warnings.append(make_warning(
                 "date_filter_excluded", "freshness",
                 f"Date window ({window.label}): excluded {date_filter['excluded_undated']} undated and "
                 f"{date_filter['excluded_outside_window']} out-of-window sources; {len(entries)} eligible. "

@@ -4,16 +4,16 @@ from collections import defaultdict
 
 from rapidfuzz import fuzz
 
-from trawlr.config.settings import _TITLE_DEDUP_THRESHOLD
+from trawlr.config.settings import TITLE_DEDUP_THRESHOLD
 from trawlr.http import urls, validators
 
 
-def _warning(error_type: str, source: str, detail: str) -> dict:
+def make_warning(error_type: str, source: str, detail: str) -> dict:
     """Create a structured warning dict for programmatic error handling."""
     return {"type": error_type, "source": source, "detail": detail}
 
 
-def _dedup_unresponsive_engines(entries: list) -> list[tuple[str, str]]:
+def dedup_unresponsive_engines(entries: list) -> list[tuple[str, str]]:
     """Normalize SearXNG's unresponsive_engines shapes and dedup by (engine, reason).
 
     SearXNG ships entries as `[engine_name, error_string]` lists; some
@@ -46,7 +46,7 @@ def _dedup_unresponsive_engines(entries: list) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------------------
 
 
-def _dedup_results(results: list[dict]) -> list[dict]:
+def dedup_results(results: list[dict]) -> list[dict]:
     seen_urls: set[str] = set()
     seen_titles: dict[str, list[str]] = defaultdict(list)
     deduped: list[dict] = []
@@ -56,7 +56,7 @@ def _dedup_results(results: list[dict]) -> list[dict]:
         title = urls.normalize_title(r.get("title", ""))
         if norm in seen_urls:
             continue
-        if title and any(fuzz.ratio(title, seen) >= _TITLE_DEDUP_THRESHOLD for seen in seen_titles[domain]):
+        if title and any(fuzz.ratio(title, seen) >= TITLE_DEDUP_THRESHOLD for seen in seen_titles[domain]):
             continue
         seen_urls.add(norm)
         if title:
@@ -65,7 +65,7 @@ def _dedup_results(results: list[dict]) -> list[dict]:
     return deduped
 
 
-def _diversify_ranked_entries(ranked_entry_idxs: list[int], entries: list[dict]) -> list[int]:
+def diversify_ranked_entries(ranked_entry_idxs: list[int], entries: list[dict]) -> list[int]:
     """Interleave domains so the top results are not monopolized by one source."""
     by_domain: dict[str, list[int]] = defaultdict(list)
     domain_order: list[str] = []
@@ -91,7 +91,7 @@ def _diversify_ranked_entries(ranked_entry_idxs: list[int], entries: list[dict])
     return diversified
 
 
-def _filter_results_by_domain(
+def filter_results_by_domain(
     results: list[dict],
     include_domains: list[str],
     exclude_domains: list[str],

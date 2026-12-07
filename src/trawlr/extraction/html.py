@@ -5,7 +5,7 @@ from urllib.parse import urljoin
 
 import trafilatura
 
-from trawlr.config.settings import _MARKDOWN_LINK, _PILCROW_LINK, _WHITESPACE
+from trawlr.extraction.text_utils import MARKDOWN_LINK, PILCROW_LINK, WHITESPACE
 from trawlr.http import urls as url_utils
 _TABLE_SEPARATOR_ROW = re.compile(r"^\s*\|?\s*(:?-{3,}:?\s*\|\s*)+:?-{3,}:?\s*\|?\s*$")
 
@@ -21,12 +21,12 @@ def _strip_table_separator_rows(text: str) -> str:
 
 def _is_link_soup_line(line: str) -> bool:
     """Detect dense nav/TOC lines that are mostly markdown links."""
-    matches = list(_MARKDOWN_LINK.finditer(line))
+    matches = list(MARKDOWN_LINK.finditer(line))
     if len(matches) < 4:
         return False
-    residue = _MARKDOWN_LINK.sub("", line)
+    residue = MARKDOWN_LINK.sub("", line)
     residue = residue.replace("`", "").replace("*", "").replace("_", "")
-    residue = _WHITESPACE.sub("", residue)
+    residue = WHITESPACE.sub("", residue)
     return len(residue) <= 12
 
 
@@ -34,7 +34,7 @@ def _clean_extracted_markdown(text: str | None) -> str | None:
     """Light cleanup for site chrome that leaks through extraction."""
     if not text:
         return text
-    cleaned = _PILCROW_LINK.sub("", text)
+    cleaned = PILCROW_LINK.sub("", text)
     lines = [line.rstrip() for line in cleaned.splitlines()]
     kept: list[str] = []
     blank_streak = 0
@@ -53,7 +53,7 @@ def _clean_extracted_markdown(text: str | None) -> str | None:
     return cleaned or None
 
 
-def _extract_markdown(result: dict) -> str | None:
+def extract_markdown(result: dict) -> str | None:
     html = result.get("html")
     if html:
         try:
@@ -99,7 +99,7 @@ def _extract_html_metadata(html: str | None) -> dict:
     }
 
 
-def _content_hash(content: str) -> str:
+def hash_content(content: str) -> str:
     """Stable fingerprint for exact-duplicate detection at write time."""
     import hashlib
     return "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -112,7 +112,7 @@ def _extract_canonical_url(html: str | None) -> str | None:
     return match.group(1).strip() if match else None
 
 
-def _detect_language(content: str | None) -> str | None:
+def detect_language(content: str | None) -> str | None:
     """Tiny no-dependency language hint for diagnostics, not ranking."""
     if not content:
         return None
@@ -124,7 +124,7 @@ def _detect_language(content: str | None) -> str | None:
     return None
 
 
-def _build_document_metadata(
+def build_document_metadata(
     html: str | None,
     content: str | None,
     *,
@@ -142,7 +142,7 @@ def _build_document_metadata(
         metadata["final_url"] = final_url
     if content:
         metadata["word_count"] = len(content.split())
-        language = _detect_language(content)
+        language = detect_language(content)
         if language:
             metadata["language"] = language
     return {k: v for k, v in metadata.items() if v is not None}

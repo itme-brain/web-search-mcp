@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from trawlr.storage import cache as cache_module
-from trawlr.storage.pages import _scrape_cached
+from trawlr.storage.pages import scrape_cached
 from trawlr.tools.search import search_impl
 
 
@@ -31,8 +31,8 @@ async def test_time_bounded_search_excludes_unverified_semantic_memory():
     }])
     with (
         patch("trawlr.discovery.searxng.search", AsyncMock(return_value=search_response)),
-        patch("trawlr.storage.pages._scrape", AsyncMock(return_value=scrape)),
-        patch("trawlr.ranking.service._rerank_scored", AsyncMock(side_effect=_rank_in_order)),
+        patch("trawlr.storage.pages.scrape_page", AsyncMock(return_value=scrape)),
+        patch("trawlr.ranking.service.rerank_scored", AsyncMock(side_effect=_rank_in_order)),
         patch("trawlr.storage.semantic.search", semantic_search),
     ):
         result = await search_impl("latest release", num_results=1, time_range="day")
@@ -54,8 +54,8 @@ async def test_freshness_policy_rejects_untimestamped_page_cache_entry():
         "content": "Current page content has enough distinct words to pass speculative cache admission without a diagnostic.",
         "metadata": {},
     })
-    with patch("trawlr.storage.pages._scrape", scrape):
-        result = await _scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
+    with patch("trawlr.storage.pages.scrape_page", scrape):
+        result = await scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
 
     scrape.assert_awaited_once()
     assert result["title"] == "Current"
@@ -70,8 +70,8 @@ async def test_freshness_policy_reuses_recent_page_snapshot():
         "retrieved_at": int(time.time()),
     })
     scrape = AsyncMock()
-    with patch("trawlr.storage.pages._scrape", scrape):
-        result = await _scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
+    with patch("trawlr.storage.pages.scrape_page", scrape):
+        result = await scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
 
     scrape.assert_not_awaited()
     assert result["title"] == "Recent"

@@ -14,9 +14,9 @@ import httpx
 from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from trawlr.http import urls as url_utils
-from trawlr.config.settings import CRAWL4AI_API_TOKEN, CRAWL4AI_URL, REQUEST_TIMEOUT, _HTTP_TIMEOUT
+from trawlr.config.settings import CRAWL4AI_API_TOKEN, CRAWL4AI_URL, REQUEST_TIMEOUT, HTTP_TIMEOUT
 from trawlr.crawling import client as crawl
-from trawlr.extraction.html import _build_document_metadata, _extract_markdown
+from trawlr.extraction.html import build_document_metadata, extract_markdown
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.http import validators
 from trawlr.http.policy import retry_after_seconds
@@ -63,7 +63,7 @@ def _extract_crawl_title(result: dict) -> str | None:
     return None
 
 
-def _crawl_url_in_scope(
+def url_in_scope(
     url: str,
     *,
     root_url: str,
@@ -147,7 +147,7 @@ async def _scrape_impl(url: str) -> dict:
         await validators.ensure_public_url(url)
     except ValueError as exc:
         return _unsafe_target(exc)
-    async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
+    async with httpx.AsyncClient(timeout=HTTP_TIMEOUT) as client:
         data = await _crawl_post(client, [url], priority=8)
 
         result = _extract_crawl_result(data)
@@ -162,7 +162,7 @@ async def _scrape_impl(url: str) -> dict:
         failure = _crawl_failure_metadata(result)
         if failure:
             return {"content": None, "title": _extract_crawl_title(result), "metadata": failure}
-        content = _extract_markdown(result)
+        content = extract_markdown(result)
         diagnostic = block_diagnostic(content, title=_extract_crawl_title(result))
         if diagnostic:
             return {"content": None, "title": _extract_crawl_title(result), "metadata": {
@@ -172,13 +172,13 @@ async def _scrape_impl(url: str) -> dict:
         return {
             "content": content,
             "title": _extract_crawl_title(result),
-            "metadata": _build_document_metadata(
+            "metadata": build_document_metadata(
                 result.get("html"), content, requested_url=url, final_url=final_url,
             ),
         }
 
 
-async def _scrape(url: str) -> dict:
+async def scrape_page(url: str) -> dict:
     """Scrape a URL via Crawl4AI, bounded by REQUEST_TIMEOUT seconds end-to-end.
 
     Returns {content, title, metadata}. On failure content is None.

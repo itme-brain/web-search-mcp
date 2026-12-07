@@ -8,6 +8,9 @@ from langchain_text_splitters import MarkdownTextSplitter
 DEDUP_SIMILARITY = 0.75
 DEDUP_NUM_PERM = 128
 WORD_SPLIT = re.compile(r"\W+")
+WHITESPACE = re.compile(r"\s+")
+PILCROW_LINK = re.compile(r"\[¶\]\([^)]*\)")
+MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\([^)]+\)")
 MARKDOWN_SPLITTER = MarkdownTextSplitter(chunk_size=1000, chunk_overlap=0)
 
 

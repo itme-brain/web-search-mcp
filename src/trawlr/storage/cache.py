@@ -66,7 +66,7 @@ FAILURE_TTL_S = min(60, PAGE_CACHE_TTL_S) if PAGE_CACHE_TTL_S else 0
 _client: _resp_client.Redis | None = None
 
 
-def _get_client() -> _resp_client.Redis:
+def get_client() -> _resp_client.Redis:
     global _client
     if _client is None:
         url = os.environ.get("VALKEY_URL", _DEFAULT_URL)
@@ -83,7 +83,7 @@ def set_client(client: _resp_client.Redis | None) -> None:
 async def ping() -> bool:
     """Return True when the backing store responds to PING. Used by /ready."""
     try:
-        return bool(await _get_client().ping())
+        return bool(await get_client().ping())
     except Exception:
         return False
 
@@ -112,12 +112,12 @@ class KVCache:
     async def contains(self, key: str) -> bool:
         if self._ttl == 0:
             return False
-        return bool(await _get_client().exists(self._key(key)))
+        return bool(await get_client().exists(self._key(key)))
 
     async def get(self, key: str) -> Any | None:
         if self._ttl == 0:
             return None
-        client = _get_client()
+        client = get_client()
         raw = await client.get(self._key(key))
         if raw is None:
             await client.incr(self._misses_key)
@@ -133,7 +133,7 @@ class KVCache:
         resolved = ttl if ttl is not None else self._ttl
         if resolved == 0:
             return
-        await _get_client().set(
+        await get_client().set(
             self._key(key),
             json.dumps(value),
             ex=resolved,
@@ -177,7 +177,7 @@ class KVCache:
         """Persist a batch through one connection instead of fan-out tasks."""
         if self._ttl == 0 or not items:
             return
-        pipe = _get_client().pipeline(transaction=False)
+        pipe = get_client().pipeline(transaction=False)
         for key, value in items:
             pipe.set(self._key(key), json.dumps(value), ex=self._ttl)
         await pipe.execute()
@@ -185,19 +185,19 @@ class KVCache:
     async def delete(self, key: str) -> None:
         if self._ttl == 0:
             return
-        await _get_client().delete(self._key(key))
+        await get_client().delete(self._key(key))
 
     async def keys(self, pattern: str = "*") -> list[str]:
         """Return unprefixed keys matching pattern within this cache prefix."""
         if self._ttl == 0:
             return []
         prefix = f"{self._prefix}:"
-        raw_keys = await _get_client().keys(f"{prefix}{pattern}")
+        raw_keys = await get_client().keys(f"{prefix}{pattern}")
         return [key[len(prefix):] for key in raw_keys]
 
     async def stats(self) -> dict[str, int]:
         """Return this cache's lifetime hit/miss counts."""
-        client = _get_client()
+        client = get_client()
         hits, misses = await asyncio.gather(
             client.get(self._hits_key), client.get(self._misses_key),
         )
@@ -222,7 +222,7 @@ discovery_cache = KVCache("trawlr:discovery:v1", ttl=DISCOVERY_CACHE_TTL_S)
 seen_urls = KVCache("trawlr:seen", ttl=SEEN_URL_TTL_S)
 # content_hash → canonical normalized URL. When two URLs scrape byte-
 # identical content we write only one full entry and alias the rest
-# through this map. See storage.pages._page_set / _page_get.
+# through this map. See storage.pages.page_set / page_get.
 content_alias = KVCache("trawlr:content", ttl=CONTENT_ALIAS_TTL_S)
 # Page-level retrieval memory entries. Stored in Valkey as normalized_url
 # -> {url,title,domain,source_type,content,metadata,updated_at}. Distinct

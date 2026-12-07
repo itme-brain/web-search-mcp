@@ -235,21 +235,21 @@ async def test_read_wikipedia_uses_action_api():
 
 
 def test_guess_file_type_supports_binary_and_text_formats():
-    assert server_module._guess_file_type(
+    assert server_module.guess_file_type(
         "https://example.com/file.docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ) == "docx"
-    assert server_module._guess_file_type(
+    assert server_module.guess_file_type(
         "https://example.com/slides.pptx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ) == "pptx"
-    assert server_module._guess_file_type(
+    assert server_module.guess_file_type(
         "https://example.com/sheet.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ) == "xlsx"
-    assert server_module._guess_file_type("https://example.com/data.json", "application/json") == "json"
-    assert server_module._guess_file_type("https://example.com/config.yaml", "application/yaml") == "yaml"
-    assert server_module._guess_file_type("https://example.com/notes.txt", "text/plain; charset=utf-8") == "text"
+    assert server_module.guess_file_type("https://example.com/data.json", "application/json") == "json"
+    assert server_module.guess_file_type("https://example.com/config.yaml", "application/yaml") == "yaml"
+    assert server_module.guess_file_type("https://example.com/notes.txt", "text/plain; charset=utf-8") == "text"
 
 
 @pytest.mark.asyncio
@@ -318,12 +318,12 @@ async def test_failure_entries_get_short_ttl():
     default 3600s, so transient upstream issues recover quickly."""
     url = "https://example.com/failed"
     fake_scrape = AsyncMock(return_value={"content": None, "title": None, "metadata": {}})
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        await server_module._scrape_cached(url, cache_module.page_cache)
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        await server_module.scrape_cached(url, cache_module.page_cache)
 
     # Inspect the raw Valkey TTL on the key.
     normalized = url_utils.normalize_url(url)
-    client = cache_module._get_client()
+    client = cache_module.get_client()
     ttl_seconds = await client.ttl(f"trawlr:page:{normalized}")
     assert 0 < ttl_seconds <= cache_module.FAILURE_TTL_S
 
@@ -338,11 +338,11 @@ async def test_success_entries_get_default_ttl():
         "so this entry becomes a full successful cache write."
     )
     fake_scrape = AsyncMock(return_value={"content": content, "title": "OK", "metadata": {}})
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        await server_module._scrape_cached(url, cache_module.page_cache)
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        await server_module.scrape_cached(url, cache_module.page_cache)
 
     normalized = url_utils.normalize_url(url)
-    client = cache_module._get_client()
+    client = cache_module.get_client()
     ttl_seconds = await client.ttl(f"trawlr:page:{normalized}")
     assert ttl_seconds > cache_module.FAILURE_TTL_S
     # And under the page-cache default to account for any small elapsed time.
@@ -363,8 +363,8 @@ async def test_scrape_cache_rejects_under_length_floor():
         "title": "Access Blocked",
         "metadata": {},
     })
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        envelope = await server_module._scrape_cached(url, cache_module.page_cache)
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
 
     # Short content rejected at write time → cached as failure.
     assert envelope["status"] == "error"
@@ -390,8 +390,8 @@ async def test_scrape_cache_rejects_login_wall():
     fake_scrape = AsyncMock(return_value={
         "content": facebook_wall, "title": "Facebook", "metadata": {},
     })
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        envelope = await server_module._scrape_cached(url, cache_module.page_cache)
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
 
     assert envelope["status"] == "error"
     assert envelope["content"] is None
@@ -434,13 +434,13 @@ async def test_content_hash_alias_collapses_duplicate_content_at_different_urls(
         "title": "Canonical",
         "metadata": {},
     })
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
         # First URL writes the canonical entry.
-        await server_module._scrape_cached(
+        await server_module.scrape_cached(
             "https://example.com/canonical", cache_module.page_cache,
         )
         # Second URL scrapes identical content.
-        aliased = await server_module._scrape_cached(
+        aliased = await server_module.scrape_cached(
             "https://example.com/mirror", cache_module.page_cache,
         )
 
@@ -459,7 +459,7 @@ async def test_content_hash_alias_collapses_duplicate_content_at_different_urls(
 
     # Dereferenced read returns the canonical content but keeps the
     # requested URL in the returned envelope.
-    resolved = await server_module._page_get(
+    resolved = await server_module.page_get(
         "https://example.com/mirror", cache_module.page_cache,
     )
     assert resolved["content"] == content
@@ -478,11 +478,11 @@ async def test_dangling_alias_treated_as_miss():
     fake_scrape = AsyncMock(return_value={
         "content": content, "title": "T", "metadata": {},
     })
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        await server_module._scrape_cached(
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        await server_module.scrape_cached(
             "https://example.com/canonical", cache_module.page_cache,
         )
-        await server_module._scrape_cached(
+        await server_module.scrape_cached(
             "https://example.com/mirror", cache_module.page_cache,
         )
 
@@ -491,7 +491,7 @@ async def test_dangling_alias_treated_as_miss():
         url_utils.normalize_url("https://example.com/canonical")
     )
 
-    resolved = await server_module._page_get(
+    resolved = await server_module.page_get(
         "https://example.com/mirror", cache_module.page_cache,
     )
     assert resolved is None
@@ -501,30 +501,30 @@ async def test_dangling_alias_treated_as_miss():
 async def test_read_sees_search_scrape_as_cache_hit():
     """Unified trawlr:page cache — search's scrape is a read cache hit.
 
-    search_impl calls _scrape_cached which writes the full page-envelope
+    search_impl calls scrape_cached which writes the full page-envelope
     shape. read later reads that entry and must get cached=True,
     full content, and no re-scrape.
     """
     url = "https://docs.example.com/shared"
-    # Populate via _scrape_cached the way search_impl does.
+    # Populate via scrape_cached the way search_impl does.
     fake_scrape = AsyncMock(return_value={
         "content": "# Shared\n\nthis is the shared page body used by both the search path and the read path; it needs enough words to clear the cache admission floor for test purposes.",
         "title": "Shared",
         "metadata": {"word_count": 32},
     })
-    with patch("trawlr.storage.pages._scrape", fake_scrape):
-        envelope = await server_module._scrape_cached(url, cache_module.page_cache)
+    with patch("trawlr.storage.pages.scrape_page", fake_scrape):
+        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
 
     assert envelope["_schema_version"] == 1
     assert envelope["status"] == "ok"
     assert envelope["file_type"] == "html"
 
     # Now extract_url_document on the same URL should hit the cache
-    # without calling _scrape or _detect_file_type again.
+    # without calling scrape_page or _detect_file_type again.
     extract_scrape = AsyncMock(side_effect=AssertionError("should not re-scrape"))
     extract_detect = AsyncMock(side_effect=AssertionError("should not re-detect"))
     with (
-        patch("trawlr.storage.pages._scrape", extract_scrape),
+        patch("trawlr.storage.pages.scrape_page", extract_scrape),
         patch("trawlr.extraction.documents._detect_file_type", extract_detect),
     ):
         result = await documents.fetch_document(url, cache_module.page_cache)

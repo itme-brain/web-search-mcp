@@ -149,7 +149,7 @@ async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monke
     direct = StubProvider("direct", "docs.example.org")
     excluded = StubProvider("excluded", "other.example.org")
     monkeypatch.setattr(federation, "PROVIDERS", (direct, excluded))
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": "Solar evidence. " * 40}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": "Solar evidence. " * 40}))
     async with Client(server.mcp) as client:
         response = await client.call_tool("search", {
             "query": "solar panels site:docs.example.org",
@@ -177,7 +177,7 @@ async def test_strict_dates_exclude_unknown_news_and_keep_dated_sources(monkeypa
             ]
 
     monkeypatch.setattr(federation, "PROVIDERS", (News("news", "publisher.example"),))
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": None}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": None}))
     response = await search.search_impl("solar", time_range="week", num_results=1)
     assert [result["title"] for result in response["results"]] == ["Recent article"]
     assert response["meta"]["date_filter"]["excluded_undated"] == 1
@@ -298,8 +298,8 @@ async def test_headline_mcp_search_uses_dated_feed_entries_from_all_five_publish
     monkeypatch.setattr(federation, "PROVIDERS", (catalogs.Wikipedia(), publications.GDELT(), *feeds))
     scrape = AsyncMock(side_effect=AssertionError("Headlines should not fetch articles"))
     rerank = AsyncMock(side_effect=AssertionError("Headlines should not use relevance ranking"))
-    monkeypatch.setattr(pages, "_scrape_cached", scrape)
-    monkeypatch.setattr(ranking_service, "_rerank_scored", rerank)
+    monkeypatch.setattr(pages, "scrape_cached", scrape)
+    monkeypatch.setattr(ranking_service, "rerank_scored", rerank)
 
     async with Client(server.mcp) as client:
         for query, window in (("latest news today", "today"), ("top world news headlines", "day")):
@@ -368,7 +368,7 @@ async def test_historical_headlines_fall_back_to_index_and_verify_publication_da
     )
     monkeypatch.setattr(federation, "PROVIDERS", (publications.PublisherFeed("https://publisher.example/rss"), publications.GDELT()))
     scrape = AsyncMock(side_effect=fetch_article)
-    monkeypatch.setattr(pages, "_scrape_cached", scrape)
+    monkeypatch.setattr(pages, "scrape_cached", scrape)
 
     async with Client(server.mcp) as client:
         reply = await client.call_tool("search", {"query": f"top news {yesterday:%B %d, %Y}"})
@@ -389,7 +389,7 @@ async def test_temporal_search_works_outside_news_and_filters_before_ranking(mon
     ])
     monkeypatch.setattr(search.settings, "search_timezone", timezone.utc)
     monkeypatch.setattr(federation, "PROVIDERS", (provider,))
-    monkeypatch.setattr(pages, "_scrape_cached", AsyncMock(return_value={"content": None}))
+    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": None}))
 
     async with Client(server.mcp) as client:
         reply = await client.call_tool("search", {"query": "yesterdays top memes"})

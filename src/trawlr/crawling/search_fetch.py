@@ -5,9 +5,9 @@ from collections import defaultdict
 from datetime import datetime, timezone
 from functools import partial
 
-from trawlr.common import _warning
+from trawlr.common import make_warning
 from trawlr.config import freshness as freshness_config
-from trawlr.config.settings import MAX_SCRAPE, _MAX_CONTENT_CHARS, settings
+from trawlr.config.settings import MAX_SCRAPE, MAX_CONTENT_CHARS, settings
 from trawlr.discovery import references, sites
 from trawlr.extraction import text_utils
 from trawlr.http import urls as url_utils
@@ -62,12 +62,12 @@ async def scrape_entries(
             if provider in _SITE_PROVIDERS:
                 reference = provider == references.ReferenceDocs.name
                 policy = freshness_config.policy_for("day") if reference else freshness_policy
-                return await pages._scrape_cached(
+                return await pages.scrape_cached(
                     result["url"], cache_module.page_cache,
                     max_age_seconds=policy.page_max_age_seconds,
                     fetch_page=_fetch_reference_page if reference else sites.scrape_site_page,
                 )
-            return await pages._scrape_cached(
+            return await pages.scrape_cached(
                 result["url"], cache_module.page_cache,
                 max_age_seconds=freshness_policy.page_max_age_seconds,
             )
@@ -98,11 +98,11 @@ async def scrape_entries(
             accepted += usable
             diagnostic = (scrape.get("metadata") or {}).get("diagnostic")
             if diagnostic:
-                warnings.append(_warning("content_rejected", fetcher, f"{results[idx]['url']}: {diagnostic}"))
+                warnings.append(make_warning("content_rejected", fetcher, f"{results[idx]['url']}: {diagnostic}"))
     to_scrape = len(scraped)
     for fetcher, failures in failed_fetches.items():
         if failures:
-            warnings.append(_warning("scrape_failed", fetcher, f"{failures} of {attempted_fetches[fetcher]} pages failed"))
+            warnings.append(make_warning("scrape_failed", fetcher, f"{failures} of {attempted_fetches[fetcher]} pages failed"))
 
     entries: list[dict] = []
     for i, result in enumerate(results):
@@ -113,7 +113,7 @@ async def scrape_entries(
             metadata["date"] = published[i]
         if version := result.get("reference_version"):
             metadata["reference_version"] = version
-        raw = content[:_MAX_CONTENT_CHARS] if content else None
+        raw = content[:MAX_CONTENT_CHARS] if content else None
         entries.append({
             "title": result.get("title", "Untitled"),
             "url": result.get("url", ""),
