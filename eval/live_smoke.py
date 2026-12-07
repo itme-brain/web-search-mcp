@@ -36,11 +36,10 @@ TESTS = [
         },
     },
     {
-        "name": "search — site: prefix + time_range",
+        "name": "search — site: prefix and date qualifier",
         "tool": "search",
         "args": {
-            "query": "site:github.com model context protocol",
-            "time_range": "month",
+            "query": "site:github.com model context protocol from the past month",
         },
     },
     {

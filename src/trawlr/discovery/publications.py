@@ -1,6 +1,6 @@
 """Research publications, public news discovery, and publisher feeds."""
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import hashlib
 import re
 from urllib.parse import quote, urljoin
@@ -38,7 +38,7 @@ class Arxiv(Provider):
         if request.cutoff:
             query += (
                 f" AND submittedDate:[{request.cutoff:%Y%m%d%H%M} "
-                f"TO {datetime.now(timezone.utc):%Y%m%d%H%M}]"
+                f"TO {request.inclusive_end or datetime.now(timezone.utc):%Y%m%d%H%M}]"
             )
         feed = await self.fetch(client, "https://export.arxiv.org/api/query", {
             "search_query": query, "max_results": request.limit,
@@ -78,7 +78,7 @@ class PubMed(Provider):
         if request.cutoff:
             params.update(
                 datetype="pdat", mindate=request.cutoff.strftime("%Y/%m/%d"),
-                maxdate=datetime.now(timezone.utc).strftime("%Y/%m/%d"),
+                maxdate=(request.inclusive_end or datetime.now(timezone.utc)).strftime("%Y/%m/%d"),
             )
         ids = (await self.fetch(client, f"{_NCBI}/esearch.fcgi", params))["esearchresult"]["idlist"]
         ids = [item for item in ids[:request.limit] if item.isdecimal()]
@@ -119,6 +119,8 @@ class Crossref(Provider):
         }
         if request.cutoff:
             params["filter"] = f"from-pub-date:{request.cutoff.date().isoformat()}"
+            if request.inclusive_end:
+                params["filter"] += f",until-pub-date:{request.inclusive_end.date().isoformat()}"
         if "@" in settings.search_contact:
             params["mailto"] = settings.search_contact
         data = await self.fetch(client, "https://api.crossref.org/works", params)
@@ -149,15 +151,35 @@ class GDELT(Provider):
     timeout = 4
     min_interval = 10
 
+    def cache_key(self, request):
+        return (*super().cache_key(request), request.include_domains, request.exclude_domains)
+
+    def supports(self, request):
+        return not request.window_end or request.window_end > datetime.now(timezone.utc) - timedelta(days=365)
+
     async def search(self, client, request):
-        query = request.query
+        query = "news" if routing.headline_window(request.query) else request.query
+        if request.include_domains:
+            domains = " OR ".join(f"domain:{domain}" for domain in request.include_domains)
+            query += f" ({domains})" if len(request.include_domains) > 1 else f" {domains}"
+        for domain in request.exclude_domains:
+            query += f" -domain:{domain}"
         if request.language and request.language.lower().split("-", 1)[0] == "en":
             query += " sourcelang:english"
-        data = await self.fetch(client, "https://api.gdeltproject.org/api/v2/doc/doc", {
+        params = {
             "query": query, "mode": "artlist", "format": "json",
             "maxrecords": max(5, request.limit),
-            "timespan": {"day": "1d", "week": "7d", "month": "30d", "year": "90d"}.get(request.time_range, "30d"),
-        })
+        }
+        if request.date_window and not request.time_range:
+            now = datetime.now(timezone.utc)
+            start = max(request.date_window.start, now - timedelta(days=365))
+            end = min(request.window_end or now, now)
+            if start >= end:
+                return []
+            params.update(startdatetime=start.strftime("%Y%m%d%H%M%S"), enddatetime=end.strftime("%Y%m%d%H%M%S"))
+        else:
+            params["timespan"] = {"day": "1d", "week": "7d", "month": "30d", "year": "90d"}.get(request.time_range, "30d")
+        data = await self.fetch(client, "https://api.gdeltproject.org/api/v2/doc/doc", params)
         if data == {}:
             return []
         # GDELT's seendate is when it indexed an article. Page extraction can
@@ -220,8 +242,11 @@ class PublisherFeed(Provider):
             terms = routing.news_topic_terms(terms)
         scored = []
         for result in results:
-            published = parse_source_date(result.get("publishedDate"))
-            if published and (published > now or (request.cutoff and published < request.cutoff)):
+            published = request.date_window.parse_date(result.get("publishedDate")) if request.date_window else parse_source_date(result.get("publishedDate"))
+            if request.date_window:
+                if published is None or not request.date_window.contains(published, now):
+                    continue
+            elif published and (published > now or (request.cutoff and published < request.cutoff)):
                 continue
             if headlines:
                 if published:

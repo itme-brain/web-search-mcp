@@ -49,7 +49,6 @@ ReadTarget = Annotated[str, Field(
     pattern=r"^(?:https?://.+|trawlr://(?:documents|chunks)/[0-9a-f]{64}|[0-9a-f]{64})$",
 )]
 EvidenceChunkStart = Annotated[int, Field(ge=0, le=100_000, description="Next chunk of a document.")]
-TimeRange = Literal["day", "week", "month", "year"] | None
 DomainList = Annotated[list[Annotated[str, Field(min_length=1, max_length=253)]], Field(max_length=20)] | None
 READ_ONLY_OPEN_WORLD = {
     "readOnlyHint": True,
@@ -245,17 +244,15 @@ async def ready(_: Request) -> JSONResponse:
 @mcp.tool(output_schema=None, annotations=READ_ONLY_OPEN_WORLD)
 async def search(
     query: Query,
-    time_range: TimeRange = None,
     include_domains: DomainList = None,
     exclude_domains: DomainList = None,
 ) -> ToolResult:
-    """Find a first page of web sources."""
+    """Find web sources. Put date filters in the query."""
     response = await search_impl(
         query=query,
         num_results=min(10, MAX_RESULTS),
         max_passages=1,
-        scrape_limit=None if time_range else 3,
-        time_range=time_range,
+        scrape_limit=3,
         include_domains=include_domains,
         exclude_domains=exclude_domains,
     )

@@ -26,8 +26,7 @@
   },
   {
     "id": "news-ai",
-    "query": "recent AI model announcements",
-    "time_range": "month",
+    "query": "recent AI model announcements from the past month",
     "notes": "Freshness-sensitive query.",
     "judgments": {
       "expected_domains": [],

@@ -13,6 +13,7 @@ import re
 import time
 import uuid
 from collections import defaultdict
+from datetime import datetime, timezone
 from functools import partial
 
 from trawlr.storage import cache as cache_module
@@ -39,6 +40,7 @@ from trawlr.ranking import evidence
 from trawlr.ranking import intent as intent_module
 from trawlr.config import search as search_config
 from trawlr.config import routing
+from trawlr.config.query_dates import query_window
 from trawlr.discovery import federation, references, sites
 from trawlr.discovery.federation import interleave as _interleave_result_groups
 from trawlr.config import freshness as freshness_config
@@ -176,7 +178,7 @@ async def _collect_search_candidates(
             )
             if source_quality.matches_source_types(result.get("url", ""), source_types)
         ])
-        if not time_range and stage + 1 < len(stages) and await _coverage_sufficient(
+        if freshness_policy.time_range is None and stage + 1 < len(stages) and await _coverage_sufficient(
             search_query, candidates, requested_results,
             domain_limit=min(2, len(include_domains)) if include_domains else 2,
         ):
@@ -227,7 +229,7 @@ def _validated_response(model_cls, response: dict) -> dict:
 
 
 def _empty_search_response(
-    *, request_id: str, query: str, time_range: str | None,
+    *, request_id: str, query: str, window: freshness_config.DateWindow | None,
     include_domains: list[str] | None, exclude_domains: list[str] | None,
     num_results: int, scrape_budget: int, max_passages: int,
     max_chars_per_result: int, search_queries: list[str],
@@ -237,7 +239,7 @@ def _empty_search_response(
 ) -> dict:
     return {
         "query": query,
-        "time_range": time_range,
+        "time_range": window.label if window else None,
         "include_domains": include_domains,
         "exclude_domains": exclude_domains,
         "results": [],
@@ -245,7 +247,7 @@ def _empty_search_response(
             "request_id": request_id,
             "profile": "search",
             "intent": intent_name,
-            "date_filter": freshness_config.filter_dated_entries([], time_range)[1] if time_range else None,
+            "date_filter": freshness_config.filter_dated_entries([], window)[1] if window else None,
             "next_actions": ["No results found; broaden the query or remove filters."],
             "num_results_requested": num_results,
             "num_results_returned": 0,
@@ -269,14 +271,18 @@ async def _scrape_search_entries(
     results: list[dict],
     scrape_budget: int,
     freshness_policy: freshness_config.FreshnessPolicy,
-    time_range: str | None = None,
-    *, reference_only: bool = False,
+    window: freshness_config.DateWindow | None = None,
+    *, reference_only: bool = False, undated_only: bool = False,
 ) -> tuple[list[dict], int, list[dict]]:
     """Fetch small batches, replacing rejected pages within a hard attempt cap."""
+    now = datetime.now(timezone.utc)
+    published = [freshness_config.normalized_source_date(result.get("publishedDate") or result.get("published_date")) for result in results]
+    dates = [window.parse_date(value) for value in published] if window else [None] * len(results)
     eligible_indices = [
         idx for idx, result in enumerate(results)
         if (not reference_only or references.strong_match(result))
-        and (time_range or not result.get("reference_excerpt"))
+        and (window or not result.get("reference_excerpt"))
+        and (dates[idx] is None or (not undated_only and (window is None or window.contains(dates[idx], now))))
     ]
     target = min(scrape_budget, len(eligible_indices))
     attempt_limit = min(len(eligible_indices), MAX_SCRAPE, max(target * 2, target + 2))
@@ -330,12 +336,9 @@ async def _scrape_search_entries(
             fetcher = "site" if results[idx].get("provider") in _SITE_PROVIDERS else "crawl4ai"
             attempted_fetches[fetcher] += 1
             failed_fetches[fetcher] += not usable
-            if usable and time_range:
-                source_date = results[idx].get("publishedDate") or results[idx].get("published_date")
-                metadata = scrape.get("metadata") or {}
-                date = source_date if freshness_config.parse_source_date(source_date) else metadata.get("date")
-                eligible, _ = freshness_config.filter_dated_entries([{"metadata": {"date": date}}], time_range)
-                usable = bool(eligible)
+            if usable and window:
+                date = dates[idx] or window.parse_date((scrape.get("metadata") or {}).get("date"))
+                usable = date is not None and window.contains(date, datetime.now(timezone.utc))
             accepted += usable
             diagnostic = (scrape.get("metadata") or {}).get("diagnostic")
             if diagnostic:
@@ -350,10 +353,8 @@ async def _scrape_search_entries(
         scrape = scraped.get(i, {})
         content = scrape.get("content")
         metadata = {k: v for k, v in (scrape.get("metadata") or {}).items() if k != "diagnostic"}
-        publication_date = result.get("publishedDate") or result.get("published_date")
-        parsed_date = freshness_config.parse_source_date(publication_date)
-        if parsed_date is not None:
-            metadata["date"] = parsed_date.isoformat()
+        if published[i] is not None:
+            metadata["date"] = published[i]
         if version := result.get("reference_version"):
             metadata["reference_version"] = version
         raw = content[:_MAX_CONTENT_CHARS] if content else None
@@ -653,13 +654,17 @@ async def search_impl(
     include_domains = _normalize_domains(include_domains, field_name="include_domains")
     exclude_domains = _normalize_domains(exclude_domains, field_name="exclude_domains")
     discovery_query, include_domains = _site_filter(query, include_domains)
+    now = datetime.now(timezone.utc)
+    discovery_query, inferred_window = query_window(discovery_query, now=now, zone=settings.search_timezone)
     search_backend = settings.search_mode
     headline_window = routing.headline_window(discovery_query) if search_backend == "federated" else None
     news_search = search_backend == "federated" and routing.is_news_query(discovery_query)
-    time_range = time_range or headline_window
-    freshness_policy = freshness_config.policy_for(time_range)
+    time_range = time_range or (headline_window if not inferred_window else None)
+    window = freshness_config.rolling_window(time_range, now) if time_range else inferred_window
+    freshness_policy = freshness_config.policy_for(time_range, window=window, now=now)
     source_types = source_quality.normalize_source_types(source_types)
-    scrape_budget = 0 if headline_window else min(num_results, MAX_SCRAPE)
+    older_headlines = bool(headline_window and window and window.includes_older_dates(now))
+    scrape_budget = 0 if headline_window and not older_headlines else min(num_results, MAX_SCRAPE)
     if scrape_limit is not None:
         scrape_budget = min(scrape_budget, scrape_limit)
     max_passages = search_config.validate_optional_positive_int("max_passages", max_passages, maximum=8) or 2
@@ -679,13 +684,15 @@ async def search_impl(
     search_queries = [discovery_query]
     candidate_budget = search_config.candidate_budget(num_results)
     news_next_actions = ["Use read with a publisher or article URL for more news coverage."]
+    if older_headlines:
+        news_next_actions = ["Try a publisher archive or an article URL from the requested dates."]
 
     search_started = time.monotonic()
     retrieval_steps: list[dict] = []
     unresponsive_engines: list = []
     if search_backend == "searxng":
         results, unresponsive_engines, search_warnings, search_degraded = await _collect_search_candidates(
-            search_query=query, candidate_budget=candidate_budget,
+            search_query=discovery_query if inferred_window else query, candidate_budget=candidate_budget,
             time_range=time_range, language=language,
             include_domains=include_domains, exclude_domains=exclude_domains, source_types=source_types,
             freshness_policy=freshness_policy, intent_name=intent_profile.name,
@@ -696,7 +703,7 @@ async def search_impl(
             discovery_query, intent=intent_profile.name,
             language=language, time_range=time_range, include_domains=include_domains,
             exclude_domains=exclude_domains, source_types=source_types, candidate_budget=candidate_budget,
-            requested=num_results, max_age=freshness_policy.search_max_age_seconds,
+            requested=num_results, max_age=freshness_policy.search_max_age_seconds, date_window=window, now=now,
         )
     warnings.extend(search_warnings)
     degraded = degraded or search_degraded
@@ -711,18 +718,30 @@ async def search_impl(
 
     candidate_rank_degraded = False
     if not headline_window:
+        outside_window = []
+        if window:
+            candidates = []
+            ranking_time = datetime.now(timezone.utc)
+            for result in results:
+                published = window.parse_date(result.get("publishedDate") or result.get("published_date"))
+                if published and not window.contains(published, ranking_time):
+                    outside_window.append(result)
+                else:
+                    candidates.append(result)
+            results = candidates
         candidate_rerank_started = time.monotonic()
         results, candidate_rank_degraded = await _rank_search_candidates(
             discovery_query, results, intent_profile, warnings,
         )
+        results.extend(outside_window)
         timings_ms["candidate_rerank"] = int((time.monotonic() - candidate_rerank_started) * 1000)
         degraded = degraded or candidate_rank_degraded
 
     scrape_started = time.monotonic()
-    reference_only = exact_reference and not time_range
+    reference_only = exact_reference and not window
     entries, to_scrape, scrape_warnings = await _scrape_search_entries(
         results, min(scrape_budget, 2) if reference_only else scrape_budget, freshness_policy,
-        time_range=time_range, reference_only=reference_only,
+        window=window, reference_only=reference_only, undated_only=bool(headline_window),
     )
     timings_ms["scrape"] = int((time.monotonic() - scrape_started) * 1000)
     warnings.extend(scrape_warnings)
@@ -739,7 +758,7 @@ async def search_impl(
 
     if not entries:
         response = _empty_search_response(
-            request_id=request_id, query=query, time_range=time_range,
+            request_id=request_id, query=query, window=window,
             include_domains=include_domains, exclude_domains=exclude_domains,
             num_results=num_results, scrape_budget=scrape_budget,
             max_passages=max_passages, max_chars_per_result=max_chars_per_result,
@@ -754,12 +773,12 @@ async def search_impl(
         log.info("request_id=%s query=%r results=0 degraded=%s", request_id, query, degraded)
         return _validated_response(models.SearchResponseModel, response)
 
-    if time_range:
-        entries, date_filter = freshness_config.filter_dated_entries(entries, time_range)
+    if window:
+        entries, date_filter = freshness_config.filter_dated_entries(entries, window)
         if date_filter["excluded_undated"] or date_filter["excluded_outside_window"]:
             warnings.append(_warning(
                 "date_filter_excluded", "freshness",
-                f"Strict {time_range} window: excluded {date_filter['excluded_undated']} undated and "
+                f"Date window ({window.label}): excluded {date_filter['excluded_undated']} undated and "
                 f"{date_filter['excluded_outside_window']} out-of-window sources; {len(entries)} eligible. "
                 "An empty result set does not imply there are no recent sources on the web.",
             ))
@@ -795,7 +814,7 @@ async def search_impl(
 
     response = {
         "query": query,
-        "time_range": time_range,
+        "time_range": window.label if window else None,
         "include_domains": include_domains,
         "exclude_domains": exclude_domains,
         "results": structured_results,

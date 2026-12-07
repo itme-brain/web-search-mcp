@@ -15,7 +15,7 @@ from fastmcp import Client
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MCP_URL = f"http://127.0.0.1:{os.getenv('MCP_HOST_PORT', '8002')}/mcp"
-_SEARCH_FIELDS = ("query", "time_range", "include_domains", "exclude_domains")
+_SEARCH_FIELDS = ("query", "include_domains", "exclude_domains")
 
 
 def _load_queries(path: Path) -> list[dict]:

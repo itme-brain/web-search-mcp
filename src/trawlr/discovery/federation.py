@@ -178,21 +178,28 @@ async def collect(
     query: str, *, intent: str,
     language: str | None, time_range: str | None, include_domains: list[str],
     exclude_domains: list[str], source_types: list[str] | None, candidate_budget: int,
-    requested: int, max_age: int | None,
+    requested: int, max_age: int | None, date_window: freshness.DateWindow | None = None,
+    now: datetime | None = None,
 ) -> tuple[list[dict], list[dict], list[dict], bool]:
-    now = datetime.now(timezone.utc)
-    cutoff = freshness.window_cutoff(time_range, now) if time_range else None
+    now = now or datetime.now(timezone.utc)
+    if date_window is None and time_range:
+        date_window = freshness.rolling_window(time_range, now)
+    cutoff = date_window.start if date_window else None
     clock = asyncio.get_running_loop().time
     deadline = clock() + settings.discovery_timeout
     categories = routing.provider_categories(query, intent)
     headlines = routing.headline_window(query) is not None
     request = SearchRequest(
         query=query, limit=min(20, max(requested, (candidate_budget + 2) // 3)),
-        language=language, time_range=time_range, source_types=tuple(source_types or ()), cutoff=cutoff,
+        language=language, time_range=time_range, source_types=tuple(source_types or ()),
         include_domains=tuple(include_domains), exclude_domains=tuple(exclude_domains), intent=intent,
+        date_window=date_window,
     )
     ordered = _routes(request, categories, include=include_domains, exclude=exclude_domains)
+    historical_index = None
     if headlines:
+        if date_window and date_window.includes_older_dates(now):
+            historical_index = next((provider for provider in ordered if isinstance(provider, publications.GDELT)), None)
         ordered = [provider for provider in ordered if provider.supports_headlines]
     groups: list[list[dict]] = []
     steps: list[dict] = []
@@ -213,10 +220,10 @@ async def collect(
         ])
 
     def underfilled(results: list[dict]) -> bool:
-        if cutoff:
+        if date_window:
             results = [
                 result for result in results
-                if (date := freshness.parse_source_date(result.get("publishedDate"))) and cutoff <= date <= now
+                if (date := date_window.parse_date(result.get("publishedDate"))) and date_window.contains(date, now)
             ]
         return len(results) < requested or (
             (headlines or len(categories) > 1) and not include_domains and not source_types
@@ -226,8 +233,11 @@ async def collect(
     # Roundups need a cross-section of publishers even when one feed can fill the page.
     primary_count = 5 if headlines else 3
     results = await run_batch(ordered[:primary_count], request)
-    if not headlines and underfilled(results) and ordered[3:5] and clock() < deadline:
-        results = await run_batch(ordered[3:5], request)
+    secondary = ordered[primary_count:primary_count + 2]
+    if historical_index:
+        secondary = [historical_index]
+    if secondary and underfilled(results) and clock() < deadline:
+        results = await run_batch(secondary, request)
 
     if settings.enable_searxng_fallback and underfilled(results) and clock() < deadline:
         engines = routing.fallback_engines(intent, categories[0], dated=bool(cutoff))

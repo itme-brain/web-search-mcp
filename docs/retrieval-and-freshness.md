@@ -89,23 +89,32 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 General headline queries use the first five configured feeds in parallel. The server orders each
 feed by publication time and interleaves results across feeds. It defaults to
 the last 24 hours unless the caller requests another window. The first page
-contains headlines and feed snippets. Article extraction runs through `read`.
+contains headlines and feed snippets. For older windows with sparse feed
+coverage, Trawlr can query GDELT with date bounds and verify publication dates
+on the resulting pages. Article extraction on demand runs through `read`.
 
 Search reranks titles, snippets, and URLs before fetching selected pages.
-It targets three evidence pages for an ordinary first page. Dated searches
-can fetch more pages to verify dates. Fetches are bounded by `MAX_SCRAPE` and
+It targets three evidence pages for a first page. Fetches are bounded by `MAX_SCRAPE` and
 `SEARCH_FETCH_TIMEOUT` (10 seconds by default). Rejected or timed-out fetches
 retain provider snippets. The response shows up to ten distinct sources, with
 one short passage per leading result and brief snippets further down. Structured
 `scrape_top` counts attempted pages. The shared page cache also serves `read`.
 
-Time windows are strict rolling intervals of 1, 7, 30, or 365 days. Providers
-with date filtering receive an upstream filter where supported. After fetching
-pages, the pipeline excludes sources with unknown, old, or future dates. A
+Put dates in the `query` argument. `Today`, `yesterday`, `this week`, `last week`,
+and the equivalent month and year phrases select calendar periods in
+`SEARCH_TIMEZONE`. Weeks start on Monday. `Past week` and `last 7 days` select
+rolling windows. An explicit date or range works as a qualifier for roundups and
+queries such as `papers published from 2026-12-01 to 2026-12-05`. Dates that form
+the subject, such as the year in `2024 election`, stay in the search terms.
+
+Providers with date filtering receive an upstream filter where supported. The
+pipeline excludes sources with unknown dates or dates outside the interval. A
 provider publication date takes precedence over an extracted page date.
 Cached discovery responses and pages get tighter age limits for dated
 requests, and page and semantic memory are bypassed. The result's
 `meta.date_filter` includes the cutoff, window end, and exclusion counts.
+Coverage and popularity signals come from the configured providers. Historical
+engagement rankings require a source with dated rankings or engagement history.
 
 Unbounded requests can reuse existing page or semantic evidence with its
 retrieval source attached. Page snapshots, optional semantic chunks, and

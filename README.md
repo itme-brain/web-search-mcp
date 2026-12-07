@@ -135,7 +135,9 @@ and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key. Supply
 up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS` to
 enable general headline searches such as `latest news today`. Choose feeds
 published for your intended use. Headlines use the publisher's publication time
-and a rolling 24-hour window by default. Use `read` to open an article.
+and a rolling 24-hour window by default. Put dates in the query, such as
+`yesterday's headlines` or `papers published last month`. Calendar periods use
+`SEARCH_TIMEZONE` (UTC by default). Use `read` to open an article.
 [SEC fair access](https://www.sec.gov/about/developer-resources)
 [Data.gov API keys](https://resources.data.gov/catalog-api/)
 

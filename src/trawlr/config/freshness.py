@@ -3,21 +3,51 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, tzinfo
 from email.utils import parsedate_to_datetime
 
 _WINDOW_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
 
 
-def window_cutoff(time_range: str, now: datetime) -> datetime:
-    return now - timedelta(days=_WINDOW_DAYS[time_range])
+@dataclass(frozen=True)
+class DateWindow:
+    label: str
+    start: datetime
+    end: datetime | None = None
+    rolling: bool = False
+    zone: tzinfo = timezone.utc
+
+    @classmethod
+    def trailing(cls, label: str, days: int, now: datetime) -> DateWindow:
+        return cls(label, now.astimezone(timezone.utc) - timedelta(days=days), rolling=True)
+
+    def contains(self, date: datetime, now: datetime) -> bool:
+        return self.start <= date <= now and (self.end is None or date < self.end)
+
+    def includes_older_dates(self, now: datetime) -> bool:
+        return self.end is not None or self.start < now - timedelta(days=1)
+
+    def parse_date(self, value: object) -> datetime | None:
+        return parse_source_date(value, date_zone=self.zone)
+
+    def cache_key(self) -> tuple[str, ...]:
+        if self.rolling:
+            return (self.label,)
+        return (self.start.isoformat(), self.end.isoformat() if self.end else "")
 
 
-def parse_source_date(value: object) -> datetime | None:
+def rolling_window(time_range: str, now: datetime) -> DateWindow:
+    return DateWindow.trailing(time_range, _WINDOW_DAYS[time_range], now)
+
+
+def parse_source_date(value: object, *, date_zone: tzinfo = timezone.utc) -> datetime | None:
     if not isinstance(value, str) or not value.strip():
         return None
     try:
-        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+        stripped = value.strip()
+        parsed = datetime.fromisoformat(stripped.replace("Z", "+00:00"))
+        if len(stripped) == 10 and parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=date_zone)
     except ValueError:
         try:
             parsed = parsedate_to_datetime(value)
@@ -26,18 +56,29 @@ def parse_source_date(value: object) -> datetime | None:
     return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed.astimezone(timezone.utc)
 
 
-def filter_dated_entries(entries: list[dict], time_range: str, *, now: datetime | None = None) -> tuple[list[dict], dict]:
-    """Strict rolling date windows: exclude unknown, old, and future dates."""
+def normalized_source_date(value: object) -> str | None:
+    parsed = parse_source_date(value)
+    if parsed is None:
+        return None
+    if isinstance(value, str) and value.strip() == parsed.date().isoformat():
+        return value.strip()
+    return parsed.isoformat()
+
+
+def filter_dated_entries(entries: list[dict], window: DateWindow | str, *, now: datetime | None = None) -> tuple[list[dict], dict]:
+    """Exclude undated entries and dates outside the requested interval."""
     now = now or datetime.now(timezone.utc)
-    cutoff = window_cutoff(time_range, now)
-    report = {"policy": "strict", "cutoff": cutoff.isoformat(), "window_end": now.isoformat(),
+    if isinstance(window, str):
+        window = rolling_window(window, now)
+    end = min(window.end, now) if window.end else now
+    report = {"policy": "strict", "cutoff": window.start.isoformat(), "window_end": end.isoformat(),
               "excluded_undated": 0, "excluded_outside_window": 0, "eligible": 0}
     eligible = []
     for entry in entries:
-        date = parse_source_date((entry.get("metadata") or {}).get("date"))
+        date = window.parse_date((entry.get("metadata") or {}).get("date"))
         if date is None:
             report["excluded_undated"] += 1
-        elif not cutoff <= date <= now:
+        elif not window.contains(date, now):
             report["excluded_outside_window"] += 1
         else:
             eligible.append(entry)
@@ -69,8 +110,11 @@ class FreshnessPolicy:
     allow_unverified_memory: bool
 
 
-def policy_for(time_range: str | None) -> FreshnessPolicy:
+def policy_for(time_range: str | None, *, window: DateWindow | None = None, now: datetime | None = None) -> FreshnessPolicy:
     """Build strict policy; bounded requests exclude unverifiable memory."""
+    if window and time_range is None:
+        duration = (window.end or now or datetime.now(timezone.utc)) - window.start
+        time_range = next((name for name, days in _WINDOW_DAYS.items() if duration <= timedelta(days=days)), "year")
     if time_range is None:
         return FreshnessPolicy(None, None, None, True)
     return FreshnessPolicy(

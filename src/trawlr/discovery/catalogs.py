@@ -88,6 +88,8 @@ class GitHub(Provider):
             query += " is:issue"
         if request.cutoff:
             query += f" created:>={request.cutoff.date().isoformat()}"
+        if request.inclusive_end:
+            query += f" created:<={request.inclusive_end.date().isoformat()}"
         data = await self.fetch(client, f"https://api.github.com/search/{endpoint}", {
             "q": query, "per_page": request.limit,
         }, headers={"Accept": "application/vnd.github+json"})
@@ -112,6 +114,8 @@ class StackExchange(Provider):
         params = {"q": request.query, "site": "stackoverflow", "pagesize": request.limit, "sort": "relevance"}
         if request.cutoff:
             params["fromdate"] = int(request.cutoff.timestamp())
+        if request.inclusive_end:
+            params["todate"] = int(request.inclusive_end.timestamp())
         data = await self.fetch(client, "https://api.stackexchange.com/2.3/search/advanced", params)
         if backoff := data.get("backoff"):
             self._back_off(float(backoff))
@@ -283,6 +287,8 @@ class EDGAR(Provider):
         params = {"q": request.query, "size": request.limit}
         if request.cutoff:
             params.update(dateRange="custom", startdt=request.cutoff.date().isoformat())
+        if request.inclusive_end:
+            params["enddt"] = request.inclusive_end.date().isoformat()
         data = await self.fetch(client, "https://efts.sec.gov/LATEST/search-index", params)
         results = []
         for item in data["hits"]["hits"]:
@@ -320,6 +326,8 @@ class EDGAR(Provider):
             filings["filingDate"], filings["primaryDocDescription"],
         ):
             if request.cutoff and date < request.cutoff.date().isoformat():
+                continue
+            if request.inclusive_end and date > request.inclusive_end.date().isoformat():
                 continue
             result = self._filing(cik, accession, filename, data["name"], form, date, description)
             if result:

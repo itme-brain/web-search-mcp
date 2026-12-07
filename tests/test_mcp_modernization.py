@@ -13,7 +13,7 @@ async def test_mcp_publishes_three_compact_tools():
 
     assert set(tools) == {"search", "map", "read"}
     expected_fields = {
-        "search": {"query", "time_range", "include_domains", "exclude_domains"},
+        "search": {"query", "include_domains", "exclude_domains"},
         "map": {"url"},
         "read": {"target", "chunk_start"},
     }

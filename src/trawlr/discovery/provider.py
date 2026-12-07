@@ -8,14 +8,14 @@ import json
 import math
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from html import unescape
 from urllib.parse import urlsplit
 
 import httpx
 from lxml import etree, html
 
-from trawlr.config.freshness import parse_source_date
+from trawlr.config.freshness import DateWindow, normalized_source_date
 from trawlr.config.settings import settings
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.http.policy import retry_after_seconds
@@ -37,6 +37,19 @@ class SearchRequest:
     include_domains: tuple[str, ...] = ()
     exclude_domains: tuple[str, ...] = ()
     intent: str = ""
+    date_window: DateWindow | None = None
+
+    def __post_init__(self) -> None:
+        if self.date_window:
+            object.__setattr__(self, "cutoff", self.date_window.start)
+
+    @property
+    def window_end(self) -> datetime | None:
+        return self.date_window.end if self.date_window else None
+
+    @property
+    def inclusive_end(self) -> datetime | None:
+        return self.window_end - timedelta(microseconds=1) if self.window_end else None
 
 
 class ProviderError(Exception):
@@ -112,7 +125,9 @@ class Provider:
 
     def cache_key(self, request: SearchRequest) -> tuple:
         language = request.language if "language" in self.filters else None
-        window = request.time_range if "time_range" in self.filters else None
+        window = None
+        if "time_range" in self.filters:
+            window = request.date_window.cache_key() if request.date_window else request.time_range
         return self.name, request.query, request.limit, language, window
 
     def select(self, results: list[dict], request: SearchRequest) -> list[dict]:
@@ -202,9 +217,8 @@ class Provider:
         if not title or not public_url(url):
             return None
         result = {"url": url, "title": title, "content": plain_text(snippet, 3200) or title, "provider": self.name}
-        parsed_date = parse_source_date(date)
-        if parsed_date is not None:
-            result["publishedDate"] = parsed_date.isoformat()
+        if published := normalized_source_date(date):
+            result["publishedDate"] = published
         return result
 
     async def fetch(

@@ -265,14 +265,15 @@ async def test_rss_reuses_feed_for_different_local_queries(monkeypatch):
 
 async def test_headline_mcp_search_uses_dated_feed_entries_from_all_five_publishers(monkeypatch):
     now = datetime.now(timezone.utc)
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
 
     def item(title, path, date=None):
         pub_date = f"<pubDate>{format_datetime(date)}</pubDate>" if date else ""
         return f"<item><title>{title}</title><link>/{path}</link>{pub_date}</item>"
 
     items = [
-        item("Storm recovery", "storm", now - timedelta(hours=4)),
-        item("Transit disruption", "transit", now - timedelta(minutes=10)),
+        item("Storm recovery", "storm", midnight),
+        item("Transit disruption", "transit", now),
         item("Out of window", "old", now - timedelta(days=2)),
         item("Missing date", "undated"),
         item("Future date", "future", now + timedelta(hours=1)),
@@ -281,6 +282,9 @@ async def test_headline_mcp_search_uses_dated_feed_entries_from_all_five_publish
     fetched = []
 
     def handler(request):
+        if request.url.host == "api.gdeltproject.org":
+            assert f"domain:{hosts[0]}" in request.url.params["query"]
+            return httpx.Response(200, json={})
         assert request.url.host in hosts
         fetched.append(request.url.host)
         return httpx.Response(200, text=f"<rss><channel>{''.join(items)}</channel></rss>")
@@ -297,16 +301,16 @@ async def test_headline_mcp_search_uses_dated_feed_entries_from_all_five_publish
     monkeypatch.setattr(search, "_rerank_scored", rerank)
 
     async with Client(server.mcp) as client:
-        for args in ({"query": "latest news today", "time_range": "day"}, {"query": "top world news headlines"}):
-            data = (await client.call_tool("search", args)).structured_content
-            assert data["time_range"] == "day"
+        for query, window in (("latest news today", "today"), ("top world news headlines", "day")):
+            data = (await client.call_tool("search", {"query": query})).structured_content
+            assert data["time_range"] == window
             assert data["meta"]["scrape_top"] == 0
             assert [r["domain"] for r in data["results"]] == hosts * 2
             assert [r["title"] for r in data["results"]] == ["Transit disruption"] * 5 + ["Storm recovery"] * 5
             assert all(r["latest_date"] for r in data["results"])
 
         weekly = await client.call_tool("search", {
-            "query": "top world news headlines", "time_range": "week", "include_domains": [hosts[0]],
+            "query": "top world news headlines from the past week", "include_domains": [hosts[0]],
         })
         assert [r["title"] for r in weekly.structured_content["results"]] == [
             "Transit disruption", "Storm recovery", "Out of window",
@@ -320,13 +324,80 @@ async def test_headlines_without_feeds_report_missing_configuration(monkeypatch)
     encyclopedia = StubProvider("wikipedia", "en.wikipedia.org")
     monkeypatch.setattr(federation, "PROVIDERS", (publications.GDELT(), encyclopedia))
     async with Client(server.mcp) as client:
-        reply = await client.call_tool("search", {"query": "top world news headlines", "time_range": "day"})
+        reply = await client.call_tool("search", {"query": "top world news headlines"})
     data = reply.structured_content
     assert not data["results"]
     assert not data["meta"]["retrieval_steps"]
     assert "SEARCH_RSS_FEEDS" in data["meta"]["warnings"][0]["detail"]
     assert data["meta"]["next_actions"][0].startswith("Use read ")
     assert encyclopedia.calls == 0
+
+
+async def test_historical_headlines_fall_back_to_index_and_verify_publication_dates(monkeypatch):
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday = today - timedelta(days=1)
+    monkeypatch.setattr(search.settings, "search_timezone", timezone.utc)
+    archived = "https://archive.example/yesterday"
+    newer = "https://archive.example/today"
+    fetched = []
+
+    def handler(request):
+        fetched.append(request.url.host)
+        if request.url.host == "publisher.example":
+            return httpx.Response(200, text=f"""<rss><channel>
+                <item><title>Today's lead</title><link>/today</link><pubDate>{format_datetime(today)}</pubDate></item>
+                <item><title>Yesterday's lead</title><link>/yesterday</link><pubDate>{format_datetime(yesterday)}</pubDate></item>
+                </channel></rss>""")
+        assert request.url.host == "api.gdeltproject.org"
+        assert request.url.params["startdatetime"] == yesterday.strftime("%Y%m%d%H%M%S")
+        assert request.url.params["enddatetime"] == today.strftime("%Y%m%d%H%M%S")
+        return httpx.Response(200, json={"articles": [
+            {"url": archived, "title": "Archived article", "seendate": yesterday.strftime("%Y%m%dT%H%M%SZ")},
+            {"url": newer, "title": "Outside date", "seendate": yesterday.strftime("%Y%m%dT%H%M%SZ")},
+        ]})
+
+    async def fetch_article(url, *args, **kwargs):
+        return {"content": "Text from the news article.", "metadata": {
+            "date": (yesterday if url == archived else today).isoformat(),
+        }}
+
+    client_class = httpx.AsyncClient
+    monkeypatch.setattr(
+        federation.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
+    )
+    monkeypatch.setattr(federation, "PROVIDERS", (publications.PublisherFeed("https://publisher.example/rss"), publications.GDELT()))
+    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
+    scrape = AsyncMock(side_effect=fetch_article)
+    monkeypatch.setattr(search, "_scrape_cached", scrape)
+
+    async with Client(server.mcp) as client:
+        reply = await client.call_tool("search", {"query": f"top news {yesterday:%B %d, %Y}"})
+    data = reply.structured_content
+    assert [r["title"] for r in data["results"]] == ["Yesterday's lead", "Archived article"]
+    assert data["meta"]["date_filter"]["excluded_outside_window"] == 1
+    assert fetched == ["publisher.example", "api.gdeltproject.org"]
+    assert {call.args[0] for call in scrape.await_args_list} == {archived, newer}
+
+
+async def test_temporal_search_works_outside_news_and_filters_before_ranking(monkeypatch):
+    today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    yesterday = today - timedelta(days=1)
+    provider = StubProvider("community", "community.example")
+    provider.search = AsyncMock(return_value=[
+        provider.result("https://community.example/today", "Today's meme", date=today.date().isoformat()),
+        provider.result("https://community.example/yesterday", "Yesterday's meme", date=yesterday.date().isoformat()),
+    ])
+    monkeypatch.setattr(search.settings, "search_timezone", timezone.utc)
+    monkeypatch.setattr(federation, "PROVIDERS", (provider,))
+    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
+    monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": None}))
+
+    async with Client(server.mcp) as client:
+        reply = await client.call_tool("search", {"query": "yesterdays top memes"})
+    data = reply.structured_content
+    assert [r["title"] for r in data["results"]] == ["Yesterday's meme"]
+    assert data["meta"]["date_filter"]["excluded_outside_window"] == 1
+    assert provider.search.await_args.args[1].query == "top memes"
 
 
 def test_topic_news_routes_to_news_and_matches_feed_subject():

@@ -2,6 +2,7 @@
 
 import re
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import Field
 from pydantic_settings import BaseSettings
@@ -15,6 +16,7 @@ class Settings(BaseSettings):
     search_fetch_timeout: float = Field(default=10.0, gt=0, le=60)
     search_contact: str = ""
     search_rss_feeds: str = ""
+    search_timezone: ZoneInfo = ZoneInfo("UTC")
     search_disabled_providers: str = ""
     data_gov_api_key: str = ""
     crawl4ai_url: str = "http://crawl4ai:11235"

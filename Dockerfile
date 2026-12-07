@@ -11,7 +11,7 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.1 /uv /usr/local/bin/uv
 WORKDIR /app
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libmagic1 \
+    && apt-get install -y --no-install-recommends libmagic1 tzdata \
     && rm -rf /var/lib/apt/lists/*
 
 # --require-hashes forces pip/uv to verify every wheel's sha256 against
