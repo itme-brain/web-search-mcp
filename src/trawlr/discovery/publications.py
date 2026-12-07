@@ -1,14 +1,16 @@
 """Research publications, public news discovery, and publisher feeds."""
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import hashlib
 import re
+import time
 from urllib.parse import quote, urljoin
 
 from trawlr.config import routing
 from trawlr.config.freshness import parse_source_date
 from trawlr.config.settings import settings
-from trawlr.discovery.provider import Provider, ProviderError
+from trawlr.discovery.provider import Provider, ProviderError, public_url
 from trawlr.ranking.terms import query_terms
 
 _ATOM = "{http://www.w3.org/2005/Atom}"
@@ -105,12 +107,25 @@ class PubMed(Provider):
 
 
 class Crossref(Provider):
+    """Bibliographic search, enriched with OpenAlex open-access links and citations.
+
+    OpenAlex bills a keyword search at 10 of its 1,000 free daily credits but a
+    batch DOI filter at 1, so Crossref does the searching and a single OpenAlex
+    call per search adds where each paper can be read for free.
+    """
+
     name = "crossref"
     categories = ("science", "ai")
     domains = ("doi.org",)
     source_types = ("paper",)
     filters = ("time_range",)
     min_interval = 2.1
+    timeout = 6
+    enrichment_timeout = 2
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._openalex_paused_until = 0.0
 
     async def search(self, client, request):
         params = {
@@ -140,8 +155,49 @@ class Crossref(Provider):
                     f"https://doi.org/{quote(doi, safe='/')}", title, item.get("abstract") or journal, date,
                 )
                 if result:
+                    result["doi"] = doi.lower()
                     results.append(result)
+        await self._enrich(client, results)
+        for result in results:
+            result.pop("doi", None)
         return results
+
+    async def _enrich(self, client, results: list[dict]) -> None:
+        dois = [r["doi"] for r in results if "|" not in r["doi"] and "," not in r["doi"]]
+        if not dois or time.monotonic() < self._openalex_paused_until:
+            return
+        params = {
+            "filter": "doi:" + "|".join(dois), "per-page": len(dois),
+            "select": "doi,cited_by_count,open_access,best_oa_location",
+        }
+        if "@" in settings.search_contact:
+            params["mailto"] = settings.search_contact
+        try:
+            async with asyncio.timeout(self.enrichment_timeout):
+                data = await self.fetch(client, "https://api.openalex.org/works", params)
+        except Exception as exc:
+            error = self.classify_error(exc)
+            if error.kind == "rate_limited":
+                self._openalex_paused_until = time.monotonic() + (error.retry_after or 3600)
+            return
+        works = {
+            str(work.get("doi") or "").removeprefix("https://doi.org/").lower(): work
+            for work in data.get("results") or []
+        }
+        for result in results:
+            work = works.get(result["doi"])
+            if not work:
+                continue
+            notes = []
+            if isinstance(cited := work.get("cited_by_count"), int):
+                notes.append(f"Cited by {cited}.")
+            location = work.get("best_oa_location") or {}
+            free_copy = location.get("pdf_url") or location.get("landing_page_url")
+            if (work.get("open_access") or {}).get("is_oa") and public_url(free_copy) and "doi.org/" not in free_copy:
+                notes.append(f"Open access copy; DOI {result['url']}.")
+                result["url"] = free_copy
+            if notes:
+                result["content"] = " ".join(notes) + " " + result["content"]
 
 
 class GDELT(Provider):

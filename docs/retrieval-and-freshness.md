@@ -82,6 +82,12 @@ name (a Go module path, Maven `group:artifact`, or a scoped npm package), lists
 the advisories affecting it, most severe first, with fixed versions. Without an
 ecosystem cue one batched request checks every major ecosystem. A version with no
 advisories in a named ecosystem returns an explicit "no known advisories" result.
+Crossref results are enriched with one OpenAlex request per search (a batch DOI
+filter, 1 of OpenAlex's 1,000 free daily credits; a keyword search would cost 10).
+Each result gains its citation count, and a paper with an open-access copy links
+to that copy, so `read` reaches the full text; the DOI stays in the snippet.
+Enrichment has a two-second budget and never fails the Crossref results; a rate
+limit pauses it until OpenAlex's reset.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
 cannot establish a publication date. GitHub searches repositories, or issues
@@ -107,6 +113,7 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [Hugging Face Hub endpoints](https://huggingface.co/docs/hub/api)
 [Hacker News search API](https://hn.algolia.com/api)
 [OSV API](https://google.github.io/osv.dev/api/)
+[OpenAlex API](https://docs.openalex.org/)
 [GitHub search rate limits](https://docs.github.com/en/rest/search/search#rate-limit)
 
 ## Fetching and freshness

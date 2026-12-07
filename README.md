@@ -131,8 +131,8 @@ discovery when the first group underfills.
 | Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
 | Security | OSV.dev advisories by ID (CVE, GHSA, PYSEC, ...) or for a package and version, e.g. `is jinja2 2.4.1 vulnerable` |
 | Packages | PyPI exact package lookup, npm, crates.io |
-| AI and ML | Hugging Face model metadata, arXiv, Crossref, GitHub |
-| Science | arXiv, PubMed, Crossref |
+| AI and ML | Hugging Face model metadata, arXiv, Crossref (with OpenAlex), GitHub |
+| Science | arXiv, PubMed, Crossref with OpenAlex open-access links and citation counts |
 | News | GDELT and configured publisher RSS 2.0 or Atom feeds |
 | Economics | World Bank Microdata Library and indicator lookup, Data.gov with a free key |
 | Government | World Bank Microdata Library, Data.gov with a free key, SEC EDGAR with a contact email |
