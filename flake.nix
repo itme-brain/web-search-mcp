@@ -11,34 +11,7 @@
       let
         pkgs = nixpkgs.legacyPackages.${system};
         libPath = pkgs.lib.makeLibraryPath [pkgs.stdenv.cc.cc pkgs.file];
-        python = pkgs.python312.override {
-          packageOverrides = self: super: {
-            fastmcp = super.fastmcp.overridePythonAttrs (_: {
-              doCheck = false;
-            });
-            python-docx = super.python-docx.overridePythonAttrs (_: {
-              doCheck = false;
-            });
-            flashrank = self.buildPythonPackage rec {
-              pname = "flashrank";
-              version = "0.2.10";
-              src = pkgs.fetchurl {
-                url = "https://files.pythonhosted.org/packages/55/1f/176cb4a857a70c3538f637e19389ab6aed21548a1ba1d1424fccc8bba108/FlashRank-0.2.10.tar.gz";
-                sha256 = "f8f82a25c32fdfc668a09dc4089421d6aab8e7f71308424b541f40bb3f01d9db";
-              };
-              pyproject = true;
-              build-system = [ self.setuptools ];
-              propagatedBuildInputs = with self; [
-                numpy
-                onnxruntime
-                requests
-                tokenizers
-                tqdm
-              ];
-              doCheck = false;
-            };
-          };
-        };
+        python = pkgs.python312;
 
         # Tools needed at runtime by the deploy script. Docker daemon must be
         # supplied by the host (Nix does not install a daemon on non-NixOS).
@@ -144,6 +117,19 @@
           shellHook = ''
             export LD_LIBRARY_PATH="${libPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             export UV_PROJECT_ENVIRONMENT=.venv
+            # Rebuild a missing or broken venv (e.g. its interpreter moved),
+            # and re-sync only when requirements.txt changed since the last sync.
+            if [[ ! -x .venv/bin/python ]]; then
+              echo ">> creating .venv" >&2
+              rm -rf .venv
+              uv venv --quiet --python "$(command -v python)" .venv \
+                || echo "warn: .venv creation failed; run 'just setup-python'" >&2
+            fi
+            if [[ -x .venv/bin/python && ( ! -f .venv/.synced || requirements.txt -nt .venv/.synced ) ]]; then
+              echo ">> syncing .venv from requirements.txt" >&2
+              uv pip sync --quiet --python .venv/bin/python requirements.txt && touch .venv/.synced \
+                || echo "warn: .venv sync failed; run 'just setup-python'" >&2
+            fi
             if [[ -x .venv/bin/python ]]; then
               export VIRTUAL_ENV="$PWD/.venv"
               export PATH="$VIRTUAL_ENV/bin:$PATH"
