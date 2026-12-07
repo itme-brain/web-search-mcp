@@ -87,7 +87,7 @@ async def _main() -> None:
     endpoint = args.mcp_url
     if args.in_process:
         sys.path.insert(0, str(ROOT / "src"))
-        from web_search_mcp.server import mcp
+        from trawlr.server import mcp
         endpoint = mcp
 
     queries = _load_queries(args.queries)

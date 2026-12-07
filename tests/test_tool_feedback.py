@@ -6,12 +6,12 @@ import pytest
 
 from tests.conftest import make_search_results
 from tests.test_crawl import _map_result, _extract_result
-from web_search_mcp.config.freshness import filter_dated_entries
-from web_search_mcp.crawling import operations
-from web_search_mcp.extraction.blocks import block_diagnostic
-from web_search_mcp.presentation.formatters import _format_extract_results, _format_search_results
-from web_search_mcp.storage import cache, pages
-from web_search_mcp.tools import search, crawl, extract
+from trawlr.config.freshness import filter_dated_entries
+from trawlr.crawling import operations
+from trawlr.extraction.blocks import block_diagnostic
+from trawlr.presentation.formatters import _format_extract_results, _format_search_results
+from trawlr.storage import cache, pages
+from trawlr.tools import search, crawl, extract
 
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")

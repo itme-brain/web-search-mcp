@@ -1,6 +1,6 @@
 """Authority classification and ranking regressions."""
 
-from web_search_mcp.ranking import intent, source_quality
+from trawlr.ranking import intent, source_quality
 
 
 def test_personal_docs_path_is_not_official_documentation():

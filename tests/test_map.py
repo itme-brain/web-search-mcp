@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests.conftest import server_module
-from web_search_mcp.discovery import sites
+from trawlr.discovery import sites
 
 
 ROOT = "https://docs.example.com/guide/"
@@ -105,7 +105,7 @@ async def test_deep_crawl_traverses_client_side_without_server_strategy():
         {"results": [guide]},
     ])
 
-    with patch("web_search_mcp.crawling.operations._crawl_post", crawl_post):
+    with patch("trawlr.crawling.operations._crawl_post", crawl_post):
         pages = await server_module._deep_crawl(
             ["https://docs.example.com"],
             max_depth=2,
@@ -144,7 +144,7 @@ async def test_deep_crawl_keeps_docs_rs_within_requested_crate_tree():
         {"results": [runtime]},
     ])
 
-    with patch("web_search_mcp.crawling.operations._crawl_post", crawl_post):
+    with patch("trawlr.crawling.operations._crawl_post", crawl_post):
         pages = await server_module._deep_crawl(
             [root["url"]],
             max_depth=2,

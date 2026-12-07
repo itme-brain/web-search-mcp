@@ -1,5 +1,5 @@
 {
-  description = "Fully-FOSS web-search MCP server: federated discovery, Crawl4AI, and Valkey bundled as one Docker Compose stack";
+  description = "trawlr: self-hosted federated web retrieval over MCP";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
@@ -57,13 +57,13 @@
         ];
 
         deploy = pkgs.writeShellApplication {
-          name = "web-search-mcp-deploy";
+          name = "trawlr-deploy";
           runtimeInputs = runtimeTools;
           text = ''
             set -euo pipefail
 
             if [[ ! -f docker-compose.yml ]]; then
-              echo "error: run this from the web-search-mcp repo root (no docker-compose.yml in $PWD)" >&2
+              echo "error: run this from the trawlr repo root (no docker-compose.yml in $PWD)" >&2
               exit 1
             fi
 
@@ -114,12 +114,12 @@
         };
 
         teardown = pkgs.writeShellApplication {
-          name = "web-search-mcp-teardown";
+          name = "trawlr-teardown";
           runtimeInputs = runtimeTools;
           text = ''
             set -euo pipefail
             if [[ ! -f docker-compose.yml ]]; then
-              echo "error: run this from the web-search-mcp repo root" >&2
+              echo "error: run this from the trawlr repo root" >&2
               exit 1
             fi
             docker compose down "$@"
@@ -139,7 +139,7 @@
         };
 
         devShells.default = pkgs.mkShell {
-          name = "web-search-mcp-dev";
+          name = "trawlr-dev";
           buildInputs = runtimeTools;
           shellHook = ''
             export LD_LIBRARY_PATH="${libPath}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

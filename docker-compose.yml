@@ -1,3 +1,5 @@
+name: trawlr
+
 x-healthcheck-defaults: &healthcheck-defaults
   interval: 10s
   timeout: 5s
@@ -42,9 +44,9 @@ x-mcp-environment: &mcp-environment
   EVIDENCE_TTL_S: ${EVIDENCE_TTL_S:-604800}
 
 services:
-  web-search-mcp:
+  trawlr:
     build: .
-    container_name: web-search-mcp
+    container_name: trawlr
     restart: unless-stopped
     ports:
       - "${MCP_HOST_PORT:-8002}:8000"
@@ -59,9 +61,9 @@ services:
       valkey:
         condition: service_healthy
 
-  web-search-mcp-canary:
+  trawlr-canary:
     build: .
-    container_name: web-search-mcp-canary
+    container_name: trawlr-canary
     profiles: ["canary"]
     restart: unless-stopped
     ports:

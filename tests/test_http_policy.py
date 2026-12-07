@@ -1,4 +1,4 @@
-from web_search_mcp.http import policy as http_policy
+from trawlr.http import policy as http_policy
 
 
 class _FakeMozillaResponse:
@@ -42,39 +42,39 @@ def _reset_user_agent_cache() -> None:
 
 
 def test_browser_compatible_headers_are_stable_and_configurable(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_MCP_USER_AGENT", "web-search-mcp-test/1.0")
-    monkeypatch.setenv("WEB_SEARCH_MCP_ACCEPT_LANGUAGE", "fr-FR,fr;q=0.8")
+    monkeypatch.setenv("TRAWLR_USER_AGENT", "trawlr-test/1.0")
+    monkeypatch.setenv("TRAWLR_ACCEPT_LANGUAGE", "fr-FR,fr;q=0.8")
 
     headers = http_policy.browser_compatible_headers()
 
-    assert headers["User-Agent"] == "web-search-mcp-test/1.0"
+    assert headers["User-Agent"] == "trawlr-test/1.0"
     assert headers["Accept-Language"] == "fr-FR,fr;q=0.8"
     assert "text/html" in headers["Accept"]
     assert headers["Accept-Encoding"] == "gzip, deflate, br"
 
 
 def test_identity_headers_disable_compression_for_range_reads(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_MCP_USER_AGENT", "web-search-mcp-test/1.0")
+    monkeypatch.setenv("TRAWLR_USER_AGENT", "trawlr-test/1.0")
 
     headers = http_policy.identity_headers(accept="application/pdf")
 
-    assert headers["User-Agent"] == "web-search-mcp-test/1.0"
+    assert headers["User-Agent"] == "trawlr-test/1.0"
     assert headers["Accept"] == "application/pdf"
     assert headers["Accept-Encoding"] == "identity"
 
 
 def test_wikimedia_api_headers_include_api_user_agent(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_MCP_USER_AGENT", "web-search-mcp-test/1.0")
+    monkeypatch.setenv("TRAWLR_USER_AGENT", "trawlr-test/1.0")
 
     headers = http_policy.wikimedia_api_headers()
 
-    assert headers["User-Agent"] == "web-search-mcp-test/1.0"
-    assert headers["Api-User-Agent"] == "web-search-mcp-test/1.0"
+    assert headers["User-Agent"] == "trawlr-test/1.0"
+    assert headers["Api-User-Agent"] == "trawlr-test/1.0"
     assert headers["Accept"] == "application/json"
 
 
 def test_default_user_agent_uses_fallback_before_startup_initialization(monkeypatch):
-    monkeypatch.delenv("WEB_SEARCH_MCP_USER_AGENT", raising=False)
+    monkeypatch.delenv("TRAWLR_USER_AGENT", raising=False)
     _reset_user_agent_cache()
 
     ua = http_policy.user_agent()
@@ -84,7 +84,7 @@ def test_default_user_agent_uses_fallback_before_startup_initialization(monkeypa
 
 
 async def test_user_agent_initialization_fetches_and_caches_latest_firefox(monkeypatch):
-    monkeypatch.delenv("WEB_SEARCH_MCP_USER_AGENT", raising=False)
+    monkeypatch.delenv("TRAWLR_USER_AGENT", raising=False)
     monkeypatch.setattr(http_policy.httpx, "AsyncClient", _FakeMozillaClient)
     _FakeMozillaClient.calls = 0
     _reset_user_agent_cache()
@@ -99,7 +99,7 @@ async def test_user_agent_initialization_fetches_and_caches_latest_firefox(monke
 
 
 async def test_user_agent_initialization_falls_back_when_version_fetch_fails(monkeypatch):
-    monkeypatch.delenv("WEB_SEARCH_MCP_USER_AGENT", raising=False)
+    monkeypatch.delenv("TRAWLR_USER_AGENT", raising=False)
     monkeypatch.setattr(http_policy.httpx, "AsyncClient", _FailingMozillaClient)
     _FailingMozillaClient.calls = 0
     _reset_user_agent_cache()
@@ -113,10 +113,10 @@ async def test_user_agent_initialization_falls_back_when_version_fetch_fails(mon
 
 
 async def test_configured_user_agent_remains_authoritative_after_initialization(monkeypatch):
-    monkeypatch.setenv("WEB_SEARCH_MCP_USER_AGENT", "web-search-mcp-test/2.0")
+    monkeypatch.setenv("TRAWLR_USER_AGENT", "trawlr-test/2.0")
     monkeypatch.setattr(http_policy.httpx, "AsyncClient", _FakeMozillaClient)
     _reset_user_agent_cache()
 
     await http_policy.ensure_user_agent_initialized()
 
-    assert http_policy.user_agent() == "web-search-mcp-test/2.0"
+    assert http_policy.user_agent() == "trawlr-test/2.0"

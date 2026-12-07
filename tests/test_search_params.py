@@ -7,9 +7,9 @@ from tests.conftest import URLS_A, make_search_results, server_module
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
 
-PATCH_SEARCH = "web_search_mcp.tools.search._search"
-PATCH_SCRAPE = "web_search_mcp.storage.pages._scrape"
-PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
+PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SCRAPE = "trawlr.storage.pages._scrape"
+PATCH_RERANK = "trawlr.tools.search._rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -32,7 +32,7 @@ async def test_search_passes_time_range_and_pageno_to_searxng():
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("web_search_mcp.extraction.documents.httpx.AsyncClient", return_value=mock_client):
+    with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
         await server_module._search("test", num_results=5, time_range="week", pageno=2)
 
     call_kwargs = mock_client.get.call_args
@@ -266,7 +266,7 @@ async def test_search_impl_accepts_json_quoted_time_range():
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("web_search_mcp.extraction.documents.httpx.AsyncClient", return_value=mock_client):
+    with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
         await server_module.search_impl(query="test", num_results=1, time_range='"day"')
 
     params = mock_client.get.call_args_list[0][1]["params"]
@@ -286,7 +286,7 @@ async def test_search_impl_treats_null_string_language_as_none():
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("web_search_mcp.extraction.documents.httpx.AsyncClient", return_value=mock_client):
+    with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
         await server_module.search_impl(query="test", num_results=1, language="null")
 
     params = mock_client.get.call_args[1]["params"]
@@ -305,7 +305,7 @@ async def test_search_impl_strips_json_quoted_language():
     mock_client.__aenter__ = AsyncMock(return_value=mock_client)
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
-    with patch("web_search_mcp.extraction.documents.httpx.AsyncClient", return_value=mock_client):
+    with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
         await server_module.search_impl(query="test", num_results=1, language='"en"')
 
     params = mock_client.get.call_args[1]["params"]

@@ -15,6 +15,6 @@ default (`--max-rounds` overrides this) and caps each tool result sent back to
 the model at 24,000 characters. A pass
 requires at least one MCP tool call and a non-empty final response.
 
-The script reads the llama.cpp bearer token only from `AGENT_LLM_API_KEY`. It
+The script reads the inference API key from `AGENT_LLM_API_KEY`. It
 does not print the token, final answer, retrieved content, or model reasoning.
 Use `just canary-stop` after validation; this stops only the candidate MCP.

@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from web_search_mcp import observability
+from trawlr import observability
 from tests.conftest import URLS_A, make_search_results, server_module
 
 
@@ -34,9 +34,9 @@ async def test_search_response_has_request_id_and_records_metrics():
     rerank_mock = AsyncMock(side_effect=_identity_rerank)
 
     with (
-        patch("web_search_mcp.tools.search._search", search_mock),
-        patch("web_search_mcp.storage.pages._scrape", scrape_mock),
-        patch("web_search_mcp.tools.search._rerank_scored", rerank_mock),
+        patch("trawlr.tools.search._search", search_mock),
+        patch("trawlr.storage.pages._scrape", scrape_mock),
+        patch("trawlr.tools.search._rerank_scored", rerank_mock),
     ):
         payload = await server_module.search_impl("observability query", num_results=1)
 
@@ -44,8 +44,8 @@ async def test_search_response_has_request_id_and_records_metrics():
     assert "semantic" in payload["meta"]["timings_ms"]
 
     text = observability.prometheus_text()
-    assert 'web_search_mcp_tool_requests_total{profile="search",status="ok",tool="search"} 1' in text
-    assert 'web_search_mcp_stage_duration_ms_count{stage="total",tool="search"} 1' in text
+    assert 'trawlr_tool_requests_total{profile="search",status="ok",tool="search"} 1' in text
+    assert 'trawlr_stage_duration_ms_count{stage="total",tool="search"} 1' in text
 
 
 def test_prometheus_text_renders_warning_and_semantic_counters():
@@ -60,13 +60,13 @@ def test_prometheus_text_renders_warning_and_semantic_counters():
     })
 
     text = observability.prometheus_text({
-        "web_search_mcp_semantic_index_ready": (1, {}),
+        "trawlr_semantic_index_ready": (1, {}),
     })
 
-    assert 'web_search_mcp_tool_requests_total{profile="search",status="degraded",tool="search"} 1' in text
-    assert 'web_search_mcp_warnings_total{source="test",tool="search",type="rerank_failed"} 1' in text
-    assert 'web_search_mcp_semantic_hits_total{tool="search"} 2' in text
-    assert "web_search_mcp_semantic_index_ready 1" in text
+    assert 'trawlr_tool_requests_total{profile="search",status="degraded",tool="search"} 1' in text
+    assert 'trawlr_warnings_total{source="test",tool="search",type="rerank_failed"} 1' in text
+    assert 'trawlr_semantic_hits_total{tool="search"} 2' in text
+    assert "trawlr_semantic_index_ready 1" in text
 
 
 @pytest.mark.asyncio
@@ -81,6 +81,6 @@ async def test_prometheus_route_includes_cache_and_semantic_gauges():
 
     text = response.body.decode()
     assert response.media_type == "text/plain; version=0.0.4; charset=utf-8"
-    assert 'web_search_mcp_cache_hits{cache="page"} 3' in text
-    assert "web_search_mcp_semantic_index_ready 1" in text
-    assert "web_search_mcp_semantic_indexed_chunks 9" in text
+    assert 'trawlr_cache_hits{cache="page"} 3' in text
+    assert "trawlr_semantic_index_ready 1" in text
+    assert "trawlr_semantic_indexed_chunks 9" in text

@@ -43,18 +43,18 @@ if "trafilatura" not in sys.modules:
     sys.modules["trafilatura"] = _trafilatura
 
 # Import the split modules after dependency stubs are in place.
-from web_search_mcp.storage import cache  # noqa: E402
-from web_search_mcp import common  # noqa: E402
-from web_search_mcp.crawling import operations as crawl_operations  # noqa: E402
-from web_search_mcp.extraction import documents, file_types, html, pdf  # noqa: E402
-from web_search_mcp.storage import pages  # noqa: E402
-from web_search_mcp.presentation import formatters  # noqa: E402
-from web_search_mcp.ranking import service as ranking_service  # noqa: E402
-from web_search_mcp import server  # noqa: E402
-from web_search_mcp.tools import crawl as crawl_tool  # noqa: E402
-from web_search_mcp.tools import extract as extract_tool  # noqa: E402
-from web_search_mcp.tools import map as map_tool  # noqa: E402
-from web_search_mcp.tools import search as search_tool  # noqa: E402
+from trawlr.storage import cache  # noqa: E402
+from trawlr import common  # noqa: E402
+from trawlr.crawling import operations as crawl_operations  # noqa: E402
+from trawlr.extraction import documents, file_types, html, pdf  # noqa: E402
+from trawlr.storage import pages  # noqa: E402
+from trawlr.presentation import formatters  # noqa: E402
+from trawlr.ranking import service as ranking_service  # noqa: E402
+from trawlr import server  # noqa: E402
+from trawlr.tools import crawl as crawl_tool  # noqa: E402
+from trawlr.tools import extract as extract_tool  # noqa: E402
+from trawlr.tools import map as map_tool  # noqa: E402
+from trawlr.tools import search as search_tool  # noqa: E402
 
 server_app = server.mcp
 

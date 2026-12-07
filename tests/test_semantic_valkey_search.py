@@ -2,8 +2,8 @@ import numpy as np
 import pytest
 from redis.exceptions import ResponseError
 
-from web_search_mcp.storage import cache
-from web_search_mcp.storage import semantic
+from trawlr.storage import cache
+from trawlr.storage import semantic
 
 
 class FakeSearchPipeline:

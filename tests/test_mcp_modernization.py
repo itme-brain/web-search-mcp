@@ -4,7 +4,7 @@ import pytest
 from fastmcp import Client
 
 from tests.conftest import server_app
-from web_search_mcp import server
+from trawlr import server
 
 
 async def test_mcp_publishes_three_compact_tools():

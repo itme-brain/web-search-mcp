@@ -4,8 +4,8 @@ import pytest
 
 from tests.conftest import server_module
 
-PATCH_MAP_IMPL = "web_search_mcp.tools.crawl.map_impl"
-PATCH_EXTRACT_IMPL = "web_search_mcp.tools.crawl.extract_impl"
+PATCH_MAP_IMPL = "trawlr.tools.crawl.map_impl"
+PATCH_EXTRACT_IMPL = "trawlr.tools.crawl.extract_impl"
 
 
 def _map_result(
@@ -280,8 +280,8 @@ async def test_crawl_query_reorders_by_relevance():
 
     with (
         patch(PATCH_MAP_IMPL, AsyncMock(return_value=map_payload)),
-        patch("web_search_mcp.extraction.documents._extract_url_document", AsyncMock(side_effect=_fake_extract_url_document)),
-        patch("web_search_mcp.tools.crawl._rerank_scored", AsyncMock(side_effect=_fake_rerank)),
+        patch("trawlr.extraction.documents._extract_url_document", AsyncMock(side_effect=_fake_extract_url_document)),
+        patch("trawlr.tools.crawl._rerank_scored", AsyncMock(side_effect=_fake_rerank)),
     ):
         payload = await server_module.crawl_impl(
             "https://docs.example.com",
@@ -371,7 +371,7 @@ async def test_query_crawl_selects_urls_before_extracting_pages():
     with (
         patch(PATCH_MAP_IMPL, AsyncMock(return_value=map_payload)) as map_mock,
         patch(PATCH_EXTRACT_IMPL, AsyncMock(return_value=extract_payload)) as extract_mock,
-        patch("web_search_mcp.tools.crawl._rerank_scored", AsyncMock(side_effect=fake_rerank)),
+        patch("trawlr.tools.crawl._rerank_scored", AsyncMock(side_effect=fake_rerank)),
     ):
         payload = await server_module.crawl_impl(
             nodes[0]["url"],

@@ -3,15 +3,15 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests.conftest import make_search_results, server_module
-from web_search_mcp.tools.search import _persist_search_memory
+from trawlr.tools.search import _persist_search_memory
 
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
 
 
-PATCH_SEARCH = "web_search_mcp.tools.search._search"
-PATCH_SCRAPE = "web_search_mcp.storage.pages._scrape"
-PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
+PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SCRAPE = "trawlr.storage.pages._scrape"
+PATCH_RERANK = "trawlr.tools.search._rerank_scored"
 
 
 @pytest.mark.asyncio
@@ -38,9 +38,9 @@ async def test_search_memory_indexes_full_document_after_compact_response():
     index_page = AsyncMock()
 
     with (
-        patch("web_search_mcp.tools.search.cache_module.seen_urls.set", seen_set),
-        patch("web_search_mcp.tools.search.cache_module.page_memory_cache.set", memory_set),
-        patch("web_search_mcp.tools.search.semantic.index_page", index_page),
+        patch("trawlr.tools.search.cache_module.seen_urls.set", seen_set),
+        patch("trawlr.tools.search.cache_module.page_memory_cache.set", memory_set),
+        patch("trawlr.tools.search.semantic.index_page", index_page),
     ):
         await _persist_search_memory(
             results, ["https://example.com/page"], entries
@@ -84,7 +84,7 @@ async def test_semantic_memory_respects_domain_filters(domain_filters):
             ]),
         ),
         patch(
-            "web_search_mcp.tools.search.semantic.search",
+            "trawlr.tools.search.semantic.search",
             AsyncMock(return_value=[semantic_hit]),
         ),
     ):

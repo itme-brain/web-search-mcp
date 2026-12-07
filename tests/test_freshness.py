@@ -3,9 +3,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from web_search_mcp.storage import cache as cache_module
-from web_search_mcp.storage.pages import _scrape_cached
-from web_search_mcp.tools.search import search_impl
+from trawlr.storage import cache as cache_module
+from trawlr.storage.pages import _scrape_cached
+from trawlr.tools.search import search_impl
 
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
@@ -30,10 +30,10 @@ async def test_time_bounded_search_excludes_unverified_semantic_memory():
         "url": "https://example.com/stale", "title": "Stale", "text": "stale evidence",
     }])
     with (
-        patch("web_search_mcp.tools.search._search", AsyncMock(return_value=search_response)),
-        patch("web_search_mcp.storage.pages._scrape", AsyncMock(return_value=scrape)),
-        patch("web_search_mcp.tools.search._rerank_scored", AsyncMock(side_effect=_rank_in_order)),
-        patch("web_search_mcp.tools.search.semantic.search", semantic_search),
+        patch("trawlr.tools.search._search", AsyncMock(return_value=search_response)),
+        patch("trawlr.storage.pages._scrape", AsyncMock(return_value=scrape)),
+        patch("trawlr.tools.search._rerank_scored", AsyncMock(side_effect=_rank_in_order)),
+        patch("trawlr.tools.search.semantic.search", semantic_search),
     ):
         result = await search_impl("latest release", num_results=1, time_range="day")
 
@@ -54,7 +54,7 @@ async def test_freshness_policy_rejects_untimestamped_page_cache_entry():
         "content": "Current page content has enough distinct words to pass speculative cache admission without a diagnostic.",
         "metadata": {},
     })
-    with patch("web_search_mcp.storage.pages._scrape", scrape):
+    with patch("trawlr.storage.pages._scrape", scrape):
         result = await _scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
 
     scrape.assert_awaited_once()
@@ -70,7 +70,7 @@ async def test_freshness_policy_reuses_recent_page_snapshot():
         "retrieved_at": int(time.time()),
     })
     scrape = AsyncMock()
-    with patch("web_search_mcp.storage.pages._scrape", scrape):
+    with patch("trawlr.storage.pages._scrape", scrape):
         result = await _scrape_cached(url, cache_module.page_cache, max_age_seconds=300)
 
     scrape.assert_not_awaited()

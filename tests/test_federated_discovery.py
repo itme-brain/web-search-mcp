@@ -9,10 +9,10 @@ import httpx
 import pytest
 from fastmcp import Client
 
-from web_search_mcp import server
-from web_search_mcp.discovery import catalogs, federation, publications
-from web_search_mcp.discovery.provider import Provider, ProviderError, SearchRequest
-from web_search_mcp.tools import search
+from trawlr import server
+from trawlr.discovery import catalogs, federation, publications
+from trawlr.discovery.provider import Provider, ProviderError, SearchRequest
+from trawlr.tools import search
 
 
 class StubProvider(Provider):
@@ -158,7 +158,7 @@ async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monke
     assert data["meta"]["num_results_requested"] == 10
     result = data["results"][0]
     assert result["provider"] == "direct"
-    assert result["resource_uri"].startswith("web-search://documents/")
+    assert result["resource_uri"].startswith("trawlr://documents/")
     assert excluded.calls == 0
 
 

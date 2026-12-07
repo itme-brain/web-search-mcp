@@ -4,8 +4,8 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from web_search_mcp.discovery import federation, sites
-from web_search_mcp.http import site as site_http
+from trawlr.discovery import federation, sites
+from trawlr.http import site as site_http
 
 ORIGIN = "https://docs.example.org"
 
@@ -15,7 +15,7 @@ def test_robots_rules_select_agent_and_honor_specific_wildcards():
 User-agent: *
 Disallow: /
 Sitemap: https://docs.example.org/sitemap.xml
-User-agent: web-search-mcp
+User-agent: trawlr
 Disallow: /docs/*/draft$
 Allow: /docs/public/draft$
 Disallow: /account

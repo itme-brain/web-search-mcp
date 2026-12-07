@@ -3,10 +3,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from web_search_mcp.config import routing
-from web_search_mcp.config.freshness import policy_for
-from web_search_mcp import search_client
-from web_search_mcp.tools import search
+from trawlr.config import routing
+from trawlr.config.freshness import policy_for
+from trawlr import search_client
+from trawlr.tools import search
 from tests.conftest import make_search_results
 
 

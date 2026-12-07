@@ -24,4 +24,4 @@ COPY src/ ./src/
 
 ENV PYTHONPATH=/app/src
 
-CMD ["python", "-m", "web_search_mcp.server"]
+CMD ["python", "-m", "trawlr.server"]

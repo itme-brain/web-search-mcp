@@ -41,11 +41,11 @@ up: setup
 
 # Start a candidate MCP beside production on port 18002 with isolated Valkey DBs.
 canary-up: setup
-    {{ compose }} --profile canary up -d --build web-search-mcp-canary
+    {{ compose }} --profile canary up -d --build trawlr-canary
 
 # Stop the canary without changing production services or shared volumes.
 canary-stop:
-    {{ compose }} --profile canary stop web-search-mcp-canary
+    {{ compose }} --profile canary stop trawlr-canary
 
 # Stop and remove containers, keep volumes.
 down:
@@ -59,7 +59,7 @@ nuke:
 logs:
     {{ compose }} logs -f
 
-# Tail logs for a single service, e.g. `just logs-one web-search-mcp`.
+# Tail logs for a single service, e.g. `just logs-one trawlr`.
 logs-one service:
     {{ compose }} logs -f {{ service }}
 

@@ -4,10 +4,10 @@ from unittest.mock import AsyncMock
 from fastmcp import Client
 import pytest
 
-from web_search_mcp import server
-from web_search_mcp.discovery import federation, javadoc, references, sites
-from web_search_mcp.discovery.provider import SearchRequest
-from web_search_mcp.tools import search
+from trawlr import server
+from trawlr.discovery import federation, javadoc, references, sites
+from trawlr.discovery.provider import SearchRequest
+from trawlr.tools import search
 
 
 @pytest.mark.parametrize(("query", "origin", "index", "resource", "expected"), [

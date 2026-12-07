@@ -4,8 +4,8 @@ import pytest
 from fastmcp import Client
 
 from tests.conftest import server_app
-from web_search_mcp.storage import evidence
-from web_search_mcp.tools.evidence import read_evidence_impl
+from trawlr.storage import evidence
+from trawlr.tools.evidence import read_evidence_impl
 
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
@@ -65,6 +65,9 @@ async def test_document_expansion_can_return_bounded_chunks_with_continuation():
         title="Long article",
         content="First evidence block.\n\nSecond evidence block.\n\nThird evidence block.",
     )
+    chunk = manifest["chunks"][1]
+    chunk["uri"] = f"stored://chunks/{chunk['id']}"
+    await evidence.cache.document_cache.set(manifest["id"], manifest)
 
     response = await read_evidence_impl(manifest["uri"], chunk_start=1, max_chunks=1)
 
@@ -74,7 +77,7 @@ async def test_document_expansion_can_return_bounded_chunks_with_continuation():
     assert response["total_chunks"] == 3
     assert response["next_chunk_start"] == 2
     assert response["truncated"] is True
-    assert response["chunk_resource_uris"] == [manifest["chunks"][1]["uri"]]
+    assert response["chunk_resource_uris"] == [evidence.chunk_uri(chunk["id"])]
 
 
 @pytest.mark.asyncio
@@ -132,7 +135,7 @@ async def test_mcp_resource_template_reads_persisted_document():
         templates = await client.list_resource_templates()
         contents = await client.read_resource(manifest["uri"])
 
-    assert any("web-search://documents/" in str(template.uri_template) for template in templates)
+    assert any("trawlr://documents/" in str(template.uri_template) for template in templates)
     assert contents[0].text == "# Persisted\n\nComplete resource body."
 
 
@@ -155,16 +158,16 @@ async def test_search_returns_document_and_chunk_resource_links():
         return [(idx, 0.9) for idx in range(len(documents))]
 
     with (
-        patch("web_search_mcp.tools.search._search", AsyncMock(return_value=search_response)),
-        patch("web_search_mcp.storage.pages._scrape", AsyncMock(return_value=scrape_response)),
-        patch("web_search_mcp.tools.search._rerank_scored", AsyncMock(side_effect=rank_in_order)),
+        patch("trawlr.tools.search._search", AsyncMock(return_value=search_response)),
+        patch("trawlr.storage.pages._scrape", AsyncMock(return_value=scrape_response)),
+        patch("trawlr.tools.search._rerank_scored", AsyncMock(side_effect=rank_in_order)),
     ):
         async with Client(server_app) as client:
             result = await client.call_tool_mcp("search", {"query": "page evidence"})
 
     structured = result.structured_content["results"][0]
     assert structured["document_id"]
-    assert structured["resource_uri"].startswith("web-search://documents/")
+    assert structured["resource_uri"].startswith("trawlr://documents/")
     assert structured["passages"][0]["chunk_id"]
     links = {
         str(item.uri)

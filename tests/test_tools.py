@@ -8,9 +8,9 @@ from tests.conftest import URLS_A, make_search_results, server_app, server_modul
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
 
-PATCH_SEARCH = "web_search_mcp.tools.search._search"
-PATCH_FETCH_DOCUMENT = "web_search_mcp.extraction.documents.fetch_document"
-PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
+PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_FETCH_DOCUMENT = "trawlr.extraction.documents.fetch_document"
+PATCH_RERANK = "trawlr.tools.search._rerank_scored"
 
 
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
@@ -69,7 +69,7 @@ async def test_extract_rejects_private_ip_urls():
 async def test_extract_rejects_hostnames_that_resolve_private():
     fake_addrinfo = [(2, 1, 6, "", ("10.0.0.8", 0))]
     with (
-        patch("web_search_mcp.http.validators.socket.getaddrinfo", return_value=fake_addrinfo),
+        patch("trawlr.http.validators.socket.getaddrinfo", return_value=fake_addrinfo),
         pytest.raises(ValueError, match="private or reserved target"),
     ):
         await server_module.extract_impl(urls=["http://internal.example.test/secret"])
@@ -82,7 +82,7 @@ async def test_search_returns_structured_json():
 
     with (
         patch(PATCH_SEARCH, search_mock),
-        patch("web_search_mcp.storage.pages._scrape", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
+        patch("trawlr.storage.pages._scrape", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
         patch(PATCH_RERANK, rerank_mock),
     ):
         payload = await server_module.search_impl("test query", num_results=2)

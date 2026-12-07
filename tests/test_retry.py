@@ -113,7 +113,7 @@ async def test_crawl_post_authenticates_to_crawl4ai(monkeypatch):
     success_resp = _fake_success_response()
     mock_client = MagicMock()
     mock_client.post = AsyncMock(return_value=success_resp)
-    monkeypatch.setattr("web_search_mcp.crawling.operations.CRAWL4AI_API_TOKEN", "internal-token")
+    monkeypatch.setattr("trawlr.crawling.operations.CRAWL4AI_API_TOKEN", "internal-token")
 
     await server_module._crawl_post(mock_client, "https://example.com", priority=8)
 

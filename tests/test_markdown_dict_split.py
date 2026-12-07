@@ -10,12 +10,12 @@ from tests.conftest import URLS_A, make_search_results, server_module
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
 
-PATCH_SEARCH = "web_search_mcp.tools.search._search"
-PATCH_SCRAPE = "web_search_mcp.storage.pages._scrape"
-PATCH_RERANK = "web_search_mcp.tools.search._rerank_scored"
-PATCH_EXTRACT_URL_DOCUMENT = "web_search_mcp.extraction.documents._extract_url_document"
-PATCH_MAP_IMPL = "web_search_mcp.tools.crawl.map_impl"
-PATCH_EXTRACT_IMPL = "web_search_mcp.tools.crawl.extract_impl"
+PATCH_SEARCH = "trawlr.tools.search._search"
+PATCH_SCRAPE = "trawlr.storage.pages._scrape"
+PATCH_RERANK = "trawlr.tools.search._rerank_scored"
+PATCH_EXTRACT_URL_DOCUMENT = "trawlr.extraction.documents._extract_url_document"
+PATCH_MAP_IMPL = "trawlr.tools.crawl.map_impl"
+PATCH_EXTRACT_IMPL = "trawlr.tools.crawl.extract_impl"
 
 # Fields that are part of the structured dict for scripting access but
 # must never appear as literal keys in the LLM-facing markdown output.
@@ -253,9 +253,9 @@ async def test_map_markdown_does_not_leak_metadata_fields():
     })
 
     with (
-        patch("web_search_mcp.discovery.sites.site_policy", AsyncMock(return_value={})),
-        patch("web_search_mcp.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
-        patch("web_search_mcp.discovery.sites.navigation", discover_mock),
+        patch("trawlr.discovery.sites.site_policy", AsyncMock(return_value={})),
+        patch("trawlr.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
+        patch("trawlr.discovery.sites.navigation", discover_mock),
     ):
         response = await server_module.map.fn("https://docs.example.com")
     markdown = response.content[0].text
@@ -282,9 +282,9 @@ async def test_crawl_markdown_does_not_leak_metadata_fields():
     ])
 
     with (
-        patch("web_search_mcp.discovery.sites.site_policy", AsyncMock(return_value={})),
-        patch("web_search_mcp.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
-        patch("web_search_mcp.discovery.sites.navigation", AsyncMock(
+        patch("trawlr.discovery.sites.site_policy", AsyncMock(return_value={})),
+        patch("trawlr.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
+        patch("trawlr.discovery.sites.navigation", AsyncMock(
             return_value={"title": "Home", "links": [], "visited": True},
         )),
     ):

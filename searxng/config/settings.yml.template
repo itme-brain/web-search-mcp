@@ -76,7 +76,7 @@ engines:
     weight: 0.5
 
 general:
-  instance_name: "Web Search MCP"
+  instance_name: "trawlr"
 
 search:
   safe_search: 0

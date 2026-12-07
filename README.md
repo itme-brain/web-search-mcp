@@ -1,4 +1,4 @@
-# web-search-mcp
+# trawlr
 
 Self-hosted MCP web retrieval for local and hosted LLM agents. Discovery queries free public sources directly.
 
@@ -18,11 +18,8 @@ The server is designed for small tool-using models: few tools, sane defaults, tr
 
 ## Install
 
-Tags:
-
-- https://github.com/itme-brain/web-search-mcp/tags
-
-Download a tagged version from GitHub, extract it, and `cd` into the extracted directory.
+Download a tagged version from the repository's **Tags** page on GitHub,
+extract it, and `cd` into the extracted directory.
 
 Nix provides the pinned development and deployment tools. The host must provide
 a running Docker daemon.
@@ -55,9 +52,9 @@ private network address, add its exact host and port under
 
 ```yaml
 mcpServers:
-  web-search:
+  trawlr:
     type: streamable-http
-    url: http://web-search-mcp:8000/mcp
+    url: http://trawlr:8000/mcp
 ```
 
 ### Pi
@@ -67,7 +64,7 @@ Add this to your Pi MCP server config:
 ```json
 {
   "mcpServers": {
-    "web-search": {
+    "trawlr": {
       "type": "streamable-http",
       "url": "http://localhost:8002/mcp"
     }
@@ -150,10 +147,9 @@ SearXNG fallback, which runs when the matching direct sources underfill:
 COMPOSE_PROFILES=searxng ENABLE_SEARXNG_FALLBACK=1 just up
 ```
 
-Use `SEARCH_MODE=searxng` with the same Compose profile to retain legacy
-SearXNG routing during a deployment transition. Existing LFM environment
-settings can be removed. The MCP tools use the caller's query and return
-retrieved evidence for the caller to reason over.
+Use `SEARCH_MODE=searxng` with the same Compose profile to route searches
+through SearXNG. The MCP tools use the caller's query and return retrieved
+evidence for the caller to reason over.
 
 See [retrieval and freshness](docs/retrieval-and-freshness.md) for budgets,
 filter semantics, and provider health.
@@ -177,8 +173,8 @@ nix develop --command just canary-up
 nix develop --command just canary-health
 ```
 
-To verify the complete agent loop, configure the production llama.cpp endpoint
-without exposing its key in command history:
+To verify the complete agent loop, configure an OpenAI-compatible inference
+endpoint and model in `.env`:
 
 ```dotenv
 AGENT_LLM_BASE_URL=http://localhost:8000/v1
@@ -202,7 +198,7 @@ flake.nix                           Nix devshell + deploy/teardown
 justfile                            task runner recipes
 requirements.in / .txt              Python deps (uv-compiled, hash-locked)
 src/
-  web_search_mcp/
+  trawlr/
     server.py                       FastMCP entry point, tool wrappers, health/metrics
     common.py                       shared warnings, validation, URL, and dedup helpers
     search_client.py                SearXNG and dependency-probe HTTP clients

@@ -1,7 +1,7 @@
-from web_search_mcp.config.search import candidate_budget
-from web_search_mcp.ranking.intent import classify
-from web_search_mcp.ranking.terms import query_terms
-from web_search_mcp.tools.search import _interleave_result_groups
+from trawlr.config.search import candidate_budget
+from trawlr.ranking.intent import classify
+from trawlr.ranking.terms import query_terms
+from trawlr.tools.search import _interleave_result_groups
 import pytest
 
 

@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastmcp import Client
 
-from web_search_mcp.crawling import operations
-from web_search_mcp.extraction import documents
-from web_search_mcp.storage import cache, pages
-from web_search_mcp.tools import search as search_tool
+from trawlr.crawling import operations
+from trawlr.extraction import documents
+from trawlr.storage import cache, pages
+from trawlr.tools import search as search_tool
 from tests.conftest import server_app
 
 

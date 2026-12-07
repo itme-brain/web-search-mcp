@@ -3,7 +3,7 @@ import types
 
 import pytest
 
-from web_search_mcp.ranking import rerankers
+from trawlr.ranking import rerankers
 
 
 @pytest.mark.asyncio
@@ -115,5 +115,5 @@ def test_invalid_backend_settings_raise_clear_errors():
 
 
 def test_reranker_service_uses_flashrank_by_default():
-    from web_search_mcp.ranking.service import RERANK_NAME
+    from trawlr.ranking.service import RERANK_NAME
     assert RERANK_NAME == "flashrank"
