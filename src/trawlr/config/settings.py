@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     search_timezone: ZoneInfo = ZoneInfo("UTC")
     search_disabled_providers: str = ""
     data_gov_api_key: str = ""
+    github_token: str = ""
     crawl4ai_url: str = "http://crawl4ai:11235"
     crawl4ai_api_token: str = ""
     rerank_backend: str = "flashrank"

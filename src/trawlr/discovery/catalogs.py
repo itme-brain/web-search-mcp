@@ -5,6 +5,7 @@ import re
 from time import time
 from urllib.parse import quote
 
+from trawlr.config import routing
 from trawlr.config.settings import settings
 from trawlr.discovery.provider import Provider, ProviderError, plain_text
 
@@ -70,36 +71,65 @@ class Wikidata(Provider):
 
 
 class GitHub(Provider):
+    """Repository search, or issue search for error reports.
+
+    Unauthenticated search allows 10 requests a minute; a GITHUB_TOKEN (no
+    scopes needed for public data) raises that to 30.
+    """
+
     name = "github"
     categories = ("programming", "packages", "ai")
     domains = ("github.com",)
     source_types = ("repo", "issue_tracker")
     filters = ("time_range", "source_type")
-    min_interval = 13
+    min_issue_comments = 5
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.token = settings.github_token.strip()
+        self.min_interval = 2.1 if self.token else 13
+
+    def searches_issues(self, request) -> bool:
+        if request.source_types:
+            return "issue_tracker" in request.source_types and "repo" not in request.source_types
+        return routing.looks_like_error_report(request.query)
 
     def cache_key(self, request):
-        return (*super().cache_key(request), request.source_types)
+        return (*super().cache_key(request), request.source_types, self.searches_issues(request))
 
     async def search(self, client, request):
-        issues = "issue_tracker" in request.source_types and "repo" not in request.source_types
+        issues = self.searches_issues(request)
         endpoint = "issues" if issues else "repositories"
         query = request.query[:256]
         if issues:
-            query += " is:issue"
+            # Best match alone favours fresh bot-filed telemetry issues; a real
+            # discussion is where an error's fix usually lives.
+            query += f" is:issue comments:>={self.min_issue_comments}"
         if request.cutoff:
             query += f" created:>={request.cutoff.date().isoformat()}"
         if request.inclusive_end:
             query += f" created:<={request.inclusive_end.date().isoformat()}"
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
         data = await self.fetch(client, f"https://api.github.com/search/{endpoint}", {
             "q": query, "per_page": request.limit,
-        }, headers={"Accept": "application/vnd.github+json"})
-        return [
-            result for item in data["items"]
-            if (result := self.result(
-                item.get("html_url"), item.get("title") if issues else item.get("full_name"),
-                item.get("body") if issues else item.get("description"), item.get("created_at"),
-            ))
-        ]
+        }, headers=headers)
+        if not issues:
+            return [
+                result for item in data["items"]
+                if (result := self.result(
+                    item.get("html_url"), item.get("full_name"), item.get("description"), item.get("created_at"),
+                ))
+            ]
+        results = []
+        for item in data["items"]:
+            repository = str(item.get("repository_url") or "").removeprefix("https://api.github.com/repos/")
+            title = f"{repository}#{item.get('number')}: {item.get('title')}" if repository else item.get("title")
+            summary = f"{item.get('state', 'open')}, {item.get('comments', 0)} comments. {plain_text(item.get('body'), 2800)}"
+            if result := self.result(item.get("html_url"), title, summary, item.get("created_at")):
+                results.append(result)
+        return results
 
 
 class StackExchange(Provider):

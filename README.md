@@ -138,7 +138,9 @@ discovery when the first group underfills.
 | Geography | Wikipedia, Wikidata, World Bank Microdata Library, Data.gov with a free key |
 
 Set `SEARCH_CONTACT` to your technical contact email for upstream identification
-and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key. Supply
+and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key.
+Set `GITHUB_TOKEN` to raise GitHub's search limit from 10 to 30 requests a
+minute; a fine-grained token with no permissions is enough. Supply
 up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS` to
 enable general headline searches such as `latest news today`. Choose feeds
 published for your intended use. Headlines use the publisher's publication time

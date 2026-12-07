@@ -76,7 +76,14 @@ and pipeline when adding sources.
 
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
-cannot establish a publication date. Stack Exchange searches Stack Overflow,
+cannot establish a publication date. GitHub searches repositories, or issues
+for error reports: queries carrying an exception name, a panic, a traceback, a
+segfault, an exit code, or a compiler error code. Issue search keeps threads with
+at least five comments, where a fix is usually discussed, and error reports also
+route to the programming providers when they contain no programming keyword.
+GitHub allows 10 unauthenticated searches a minute; an optional `GITHUB_TOKEN`
+(a fine-grained token with no permissions is enough) raises that to 30.
+Stack Exchange searches Stack Overflow,
 and Hugging Face searches model repositories. Hacker News searches stories through
 Algolia, keeps those with at least three comments, and links each result to its
 discussion page. Data.gov returns catalog metadata.
@@ -86,6 +93,7 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [Stack Exchange advanced search](https://api.stackexchange.com/docs/advanced-search)
 [Hugging Face Hub endpoints](https://huggingface.co/docs/hub/api)
 [Hacker News search API](https://hn.algolia.com/api)
+[GitHub search rate limits](https://docs.github.com/en/rest/search/search#rate-limit)
 
 ## Fetching and freshness
 

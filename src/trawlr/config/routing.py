@@ -63,11 +63,25 @@ def news_topic_terms(terms: set[str]) -> set[str]:
     return terms - _HEADLINE_WORDS - {"about"}
 
 
+_ERROR_REPORT = re.compile(
+    r"\b[A-Z]\w*(?:Error|Exception)\b|\b(?:panicked|panic|traceback|segfault|segmentation fault"
+    r"|stack ?trace|core dumped|errno|exit (?:code|status) \d+)\b|\b(?:E|TS|CS|C)\d{3,5}\b",
+    re.IGNORECASE,
+)
+
+
+def looks_like_error_report(query: str) -> bool:
+    """Error messages and crash reports, which are usually answered in issue threads."""
+    return bool(_ERROR_REPORT.search(query))
+
+
 def provider_categories(query: str, intent: str) -> tuple[Category, ...]:
     if is_news_query(query):
         return ("news",)
     terms = set(re.findall(r"[\w-]+", query.casefold()))
     categories = [category for category, keywords in _CATEGORY_TERMS.items() if keywords & terms]
+    if looks_like_error_report(query) and "programming" not in categories:
+        categories.insert(0, "programming")
     if intent_category := _INTENT_CATEGORIES.get(intent):
         if intent_category not in categories:
             categories.append(intent_category)
