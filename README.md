@@ -136,11 +136,13 @@ discovery when the first group underfills.
 | News | GDELT and configured publisher RSS 2.0 or Atom feeds |
 | Economics | World Bank Microdata Library and indicator lookup, Data.gov with a free key |
 | Government | World Bank Microdata Library, Data.gov with a free key, SEC EDGAR with a contact email |
+| US law and regulation | Federal Register rules, notices, and executive orders; Congress.gov status for cited bills (`H.R. 1`) with the Data.gov key |
 | Finance | SEC EDGAR with a contact email |
 | Geography | Wikipedia, Wikidata, World Bank Microdata Library, Data.gov with a free key |
 
 Set `SEARCH_CONTACT` to your technical contact email for upstream identification
-and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key.
+and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key; the
+same api.data.gov key also enables Congress.gov bill lookups.
 Set `GITHUB_TOKEN` to raise GitHub's search limit from 10 to 30 requests a
 minute; a fine-grained token with no permissions is enough. Supply
 up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS` to
@@ -151,6 +153,7 @@ and a rolling 24-hour window by default. Put dates in the query, such as
 `SEARCH_TIMEZONE` (UTC by default). Use `read` to open an article.
 [SEC fair access](https://www.sec.gov/about/developer-resources)
 [Data.gov API keys](https://resources.data.gov/catalog-api/)
+[api.data.gov keys](https://api.data.gov/signup/)
 
 The default stack runs MCP, Valkey, and Crawl4AI. Direct-source coverage depends
 on the source catalogs. For arbitrary websites you can opt into a local

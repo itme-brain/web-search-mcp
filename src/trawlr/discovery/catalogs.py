@@ -293,7 +293,7 @@ class DepsDev(Provider):
         elif details:
             facts.append("No known advisories.")
         if details.get("isDeprecated"):
-            facts.append("Deprecated" + (f": {details['deprecatedReason']}." if details.get("deprecatedReason") else "."))
+            facts.append("Deprecated" + (f": {details['deprecatedReason'].rstrip('.')}." if details.get("deprecatedReason") else "."))
         source = next((link["url"] for link in details.get("links") or [] if link.get("label") == "SOURCE_REPO"), None)
         if source:
             facts.append(f"Source: {source}.")

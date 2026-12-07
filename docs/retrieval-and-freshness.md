@@ -94,6 +94,13 @@ advisories, and source repository, for the version named in the query or the
 latest. A Go module path or Maven `group:artifact` routes to it without any
 keyword. deps.dev has no keyword search, so PyPI, npm, and crates.io keep their
 own providers.
+The Federal Register searches rules, proposed rules, notices, and presidential
+documents without a key, with publication dates filtered upstream. Congress.gov
+has no keyword search, so it answers queries that cite a bill (`H.R. 1`,
+`S. 2226 118th Congress`, `H.J.Res. 7`) with its title, latest action, sponsor,
+and policy area. It uses `DATA_GOV_API_KEY`, sent as a header so the key never
+appears in request URLs or logs, and is enabled only when that key is set. Without
+a named Congress it tries the current one, then the previous.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
 cannot establish a publication date. GitHub searches repositories, or issues
@@ -121,6 +128,8 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [OSV API](https://google.github.io/osv.dev/api/)
 [OpenAlex API](https://docs.openalex.org/)
 [deps.dev API](https://docs.deps.dev/api/v3/)
+[Federal Register API](https://www.federalregister.gov/developers/documentation/api/v1)
+[Congress.gov API](https://api.congress.gov/)
 [GitHub search rate limits](https://docs.github.com/en/rest/search/search#rate-limit)
 
 ## Fetching and freshness

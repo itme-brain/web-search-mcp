@@ -16,7 +16,7 @@ from trawlr.http import urls as url_utils
 from trawlr.http import validators
 from trawlr.config import freshness, routing
 from trawlr.config.settings import settings
-from trawlr.discovery import catalogs, community, publications, references, security
+from trawlr.discovery import catalogs, community, government, publications, references, security
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, public_url
 from trawlr.discovery.sites import SiteDirectory
 from trawlr.ranking import source_quality
@@ -57,10 +57,11 @@ def _configured_providers() -> tuple[Provider, ...]:
         community.HackerNews(), security.OSV(),
         catalogs.PyPI(), catalogs.Npm(), catalogs.Crates(), catalogs.HuggingFace(),
         publications.Arxiv(), publications.PubMed(), publications.Crossref(),
-        catalogs.WorldBank(),
+        catalogs.WorldBank(), government.FederalRegister(),
     ]
     if settings.data_gov_api_key:
-        providers.append(catalogs.DataGov())
+        # One api.data.gov key serves both Data.gov and Congress.gov.
+        providers += [catalogs.DataGov(), government.CongressBills()]
     if "@" in settings.search_contact:
         providers.append(catalogs.EDGAR())
     feeds = dict.fromkeys(url.strip() for url in settings.search_rss_feeds.split(",") if url.strip())

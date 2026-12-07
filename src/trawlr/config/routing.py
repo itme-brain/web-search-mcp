@@ -5,7 +5,7 @@ from typing import Literal
 
 Category = Literal[
     "general", "programming", "packages", "ai", "science", "news",
-    "economics", "government", "finance", "geography", "discussion", "security", "computing",
+    "economics", "government", "finance", "geography", "discussion", "security", "computing", "law",
 ]
 
 _CATEGORY_TERMS: dict[Category, set[str]] = {
@@ -32,7 +32,16 @@ _CATEGORY_TERMS["computing"] = {
     "windows", "macos", "bios", "uefi", "usb", "ssd", "bluetooth", "wifi", "laptop", "excel", "powershell",
     "latex", "tikz", "overleaf",
 }
+_CATEGORY_TERMS["law"] = {
+    "regulation", "regulations", "rulemaking", "cfr", "federal", "congress", "congressional", "senate",
+    "legislation", "bill", "bills", "statute", "statutes", "executive", "lawmakers",
+}
 SECURITY_TERMS = frozenset(_CATEGORY_TERMS["security"])
+BILL_CITATION = re.compile(
+    r"\b(H\.?\s?J\.?\s?Res|S\.?\s?J\.?\s?Res|H\.?\s?Con\.?\s?Res|S\.?\s?Con\.?\s?Res|H\.?\s?Res|S\.?\s?Res|H\.?\s?R|S)"
+    r"\.?\s?(\d{1,5})\b",
+    re.IGNORECASE,
+)
 ADVISORY_ID = re.compile(
     r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}"
     r"|(?:PYSEC|RUSTSEC|GO|GSD|OSV|MAL|RSEC|DSA|USN)-\d{4}-\d+)\b",
@@ -116,6 +125,9 @@ def provider_categories(query: str, intent: str) -> tuple[Category, ...]:
         categories.insert(0, "programming")
     if ADVISORY_ID.search(query) and "security" not in categories:
         categories.insert(0, "security")
+    citation = BILL_CITATION.search(query)
+    if citation and (citation.group(1).lower() != "s" or "." in citation.group(0)) and "law" not in categories:
+        categories.insert(0, "law")
     if names_package_coordinate(query):
         if "packages" in categories:
             categories.remove("packages")
