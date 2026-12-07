@@ -3,7 +3,7 @@
 Named caches:
 - `page_cache`      — single source of truth per scraped/extracted page.
 - `searxng_cache`   — SearXNG responses keyed on instance, query, result
-                      limit, time range, language, and page.
+                      limit, time range, language, page, and optional category.
 - `seen_urls`       — recently-returned URLs for the `seen_recently`
                       flag on search results.
 - `content_alias`   — content_hash → canonical URL, for exact-dupe

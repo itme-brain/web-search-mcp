@@ -20,6 +20,7 @@ async def search(
     time_range: str | None = None,
     pageno: int = 1,
     language: str | None = "en",
+    category: str | None = None,
 ) -> dict:
     """Query SearXNG and return {"results": [...], "unresponsive_engines": [...]}.
 
@@ -34,6 +35,8 @@ async def search(
         params["pageno"] = pageno
     if language:
         params["language"] = language
+    if category:
+        params["categories"] = category
 
     async with httpx.AsyncClient(timeout=settings.discovery_timeout) as client:
         resp = await client.get(f"{SEARXNG_URL}/search", params=params)
@@ -56,18 +59,18 @@ async def cached_search(
     language: str | None,
     pageno: int,
     max_age_seconds: int | None = None,
+    category: str | None = None,
 ) -> dict:
     """Cached, single-flighted SearXNG call."""
-    key = hashlib.sha256(
-        json.dumps(
-            [SEARXNG_URL, search_query.lower().strip(), num_results, time_range, language, pageno],
-        ).encode()
-    ).hexdigest()
+    key_parts = [SEARXNG_URL, search_query.lower().strip(), num_results, time_range, language, pageno]
+    if category:
+        key_parts.append(category)
+    key = hashlib.sha256(json.dumps(key_parts).encode()).hexdigest()
 
     async def load() -> dict:
         return await search(
             search_query, num_results=num_results, time_range=time_range,
-            language=language, pageno=pageno,
+            language=language, pageno=pageno, category=category,
         )
 
     return await cache_module.searxng_cache.get_or_load(key, load, max_age_seconds=max_age_seconds)
@@ -79,6 +82,7 @@ async def collect_candidates(
     candidate_budget: int,
     time_range: str | None,
     language: str | None,
+    category: str | None,
     include_domains: list[str] | None,
     exclude_domains: list[str] | None,
     source_types: list[str] | None,
@@ -90,12 +94,14 @@ async def collect_candidates(
         "query": search_query, "provider": "searxng", "page": 1, "results": 0,
         "failed": False, "upstream_time_range": time_range,
     }
+    if category:
+        step["upstream_category"] = category
     retrieval_steps.append(step)
     try:
         async with asyncio.timeout(settings.discovery_timeout):
             page = await cached_search(
                 search_query, num_results=candidate_budget,
-                time_range=time_range, language=language, pageno=1,
+                time_range=time_range, language=language, pageno=1, category=category,
                 max_age_seconds=freshness_policy.search_max_age_seconds,
             )
     except Exception as exc:

@@ -114,6 +114,7 @@ class RetrievalStepModel(StrictModel):
     results: int
     failed: bool
     upstream_time_range: str | None = None
+    upstream_category: str | None = None
 
 
 class DateFilterModel(StrictModel):

@@ -88,7 +88,7 @@ async def search_impl(
         upstream_query = f"{upstream_query} site:{include_domains[0]}"
     results, unresponsive_engines, search_warnings, degraded = await searxng.collect_candidates(
         search_query=upstream_query, candidate_budget=candidate_budget,
-        time_range=time_range, language=language,
+        time_range=time_range, language=language, category="news" if headline_time_range else None,
         include_domains=include_domains, exclude_domains=exclude_domains, source_types=source_types,
         freshness_policy=freshness_policy, retrieval_steps=retrieval_steps,
     )

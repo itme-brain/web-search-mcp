@@ -70,6 +70,30 @@ async def test_search_leaves_engines_to_searxng_and_does_not_retry(monkeypatch, 
 
 
 @pytest.mark.asyncio
+async def test_dated_news_roundup_uses_searxng_news_category(monkeypatch):
+    requests = []
+    payload = make_search_results(URLS_A)
+    payload["results"][0]["publishedDate"] = "2025-01-15"
+    payload["results"][1]["publishedDate"] = "2025-01-13"
+
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(200, json=payload)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(searxng.httpx, "AsyncClient", lambda **kwargs: client)
+    result = await search_tool.search_impl("top news on January 15, 2025", num_results=2)
+
+    request, = requests
+    assert dict(request.url.params) == {
+        "q": "top news", "format": "json", "language": "en", "categories": "news",
+    }
+    assert [item["url"] for item in result["results"]] == URLS_A[:1]
+    assert result["meta"]["date_filter"]["excluded_undated"] == 1
+    assert result["meta"]["date_filter"]["excluded_outside_window"] == 1
+
+
+@pytest.mark.asyncio
 async def test_documentation_date_filter_keeps_topic_and_excludes_unknown_dates():
     upstream = AsyncMock(return_value=make_search_results(URLS_A))
     with patch(PATCH_SEARCH, upstream):

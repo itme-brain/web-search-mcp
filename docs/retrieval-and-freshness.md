@@ -7,7 +7,7 @@ in `.env`.
 
 Valkey caches SearXNG responses. Concurrent matching searches share one
 request on a cache miss. Per-engine errors appear in search warnings, and
-available results remain usable.
+available results remain usable. News roundups use SearXNG's News category.
 
 Use `site:example.org` or `include_domains` to scope a search. Domain and source
 filters also apply to the returned URLs. The `map` tool outlines a site from
