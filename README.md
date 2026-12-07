@@ -130,7 +130,7 @@ discovery when the first group underfills.
 | Computing | Stack Exchange sites by topic: Unix & Linux, Ask Ubuntu, Server Fault, Super User, and others |
 | Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
 | Security | OSV.dev advisories by ID (CVE, GHSA, PYSEC, ...) or for a package and version, e.g. `is jinja2 2.4.1 vulnerable` |
-| Packages | PyPI exact package lookup, npm, crates.io |
+| Packages | PyPI exact package lookup, npm, crates.io; deps.dev for named Go, Maven, NuGet, and RubyGems packages (latest version, licence, advisories, source) |
 | AI and ML | Hugging Face model metadata, arXiv, Crossref (with OpenAlex), GitHub |
 | Science | arXiv, PubMed, Crossref with OpenAlex open-access links and citation counts |
 | News | GDELT and configured publisher RSS 2.0 or Atom feeds |

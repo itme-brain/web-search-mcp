@@ -6,6 +6,7 @@ from time import time
 from urllib.parse import quote
 
 from trawlr.config import routing
+from trawlr.discovery import packages
 from trawlr.config.settings import settings
 from trawlr.discovery.provider import Provider, ProviderError, plain_text
 from trawlr.http import validators
@@ -235,6 +236,72 @@ class PyPI(Provider):
         )
         return [result] if result else []
 
+
+class DepsDev(Provider):
+    """Exact-name package facts from deps.dev for ecosystems without their own provider.
+
+    Covers Go, Maven, NuGet, and RubyGems: latest version, licences, known
+    advisories, and source repository. deps.dev has no keyword search, so it
+    answers only when the query names one package in one of these ecosystems.
+    """
+
+    name = "depsdev"
+    categories = ("packages",)
+    domains = ("deps.dev",)
+    dated_results = True
+    max_results = 1
+    timeout = 5
+    min_interval = 1
+    ecosystems = ("Go", "Maven", "NuGet", "RubyGems")
+    _topic_words = frozenset({
+        "license", "licence", "licenses", "licences", "dependencies", "dependency", "deps",
+        "deprecated", "changelog", "current", "stable", "release", "releases",
+    })
+
+    def _package(self, request) -> packages.PackageRef | None:
+        ref = packages.parse_package(request.query, ignore=self._topic_words | routing.SECURITY_TERMS)
+        return ref if ref and ref.ecosystem in self.ecosystems else None
+
+    def supports(self, request):
+        return self._package(request) is not None
+
+    async def search(self, client, request):
+        ref = self._package(request)
+        if ref is None:
+            return []
+        system = packages.DEPS_DEV_SYSTEMS[ref.ecosystem]
+        base = f"https://api.deps.dev/v3/systems/{system}/packages/{quote(ref.name, safe='')}"
+        package = await self.fetch(client, base, allow_missing=True)
+        if not package or not package.get("versions"):
+            return []
+        name = package["packageKey"]["name"]
+        listed = [entry["versionKey"]["version"] for entry in package["versions"]]
+        latest = next((e["versionKey"]["version"] for e in package["versions"] if e.get("isDefault")), listed[-1])
+        version = ref.version if ref.version in listed else latest
+        details = await self.fetch(client, f"{base}/versions/{quote(version, safe='')}", allow_missing=True) or {}
+
+        facts = [f"{ref.ecosystem} package."]
+        if ref.version and ref.version not in listed:
+            facts.append(f"Version {ref.version} is not published; describing the latest.")
+        facts.append(f"Latest version {latest}." if version != latest else "This is the latest version.")
+        if licenses := details.get("licenses"):
+            facts.append("License: " + ", ".join(licenses[:3]) + ".")
+        advisories = [item["id"] for item in details.get("advisoryKeys") or [] if item.get("id")]
+        if advisories:
+            noun = "advisory" if len(advisories) == 1 else "advisories"
+            facts.append(f"{len(advisories)} known {noun}: " + ", ".join(advisories[:5]) + ".")
+        elif details:
+            facts.append("No known advisories.")
+        if details.get("isDeprecated"):
+            facts.append("Deprecated" + (f": {details['deprecatedReason']}." if details.get("deprecatedReason") else "."))
+        source = next((link["url"] for link in details.get("links") or [] if link.get("label") == "SOURCE_REPO"), None)
+        if source:
+            facts.append(f"Source: {source}.")
+        result = self.result(
+            f"https://deps.dev/{system.lower()}/{quote(name, safe='')}/{quote(version, safe='')}",
+            f"{name} {version}", " ".join(facts), details.get("publishedAt"),
+        )
+        return [result] if result else []
 
 class Npm(Provider):
     name = "npm"

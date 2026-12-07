@@ -52,7 +52,8 @@ class SearXNG(Provider):
 
 def _configured_providers() -> tuple[Provider, ...]:
     providers: list[Provider] = [
-        references.ReferenceDocs(), catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
+        # DepsDev answers only exact Go/Maven/NuGet/RubyGems names, so it can lead.
+        references.ReferenceDocs(), catalogs.DepsDev(), catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
         community.HackerNews(), security.OSV(),
         catalogs.PyPI(), catalogs.Npm(), catalogs.Crates(), catalogs.HuggingFace(),
         publications.Arxiv(), publications.PubMed(), publications.Crossref(),

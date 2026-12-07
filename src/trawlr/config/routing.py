@@ -10,7 +10,10 @@ Category = Literal[
 
 _CATEGORY_TERMS: dict[Category, set[str]] = {
     "finance": {"edgar", "sec", "filing", "filings", "10-k", "10-q", "8-k", "xbrl"},
-    "packages": {"pypi", "npm", "crates", "package", "packages", "crate", "pip"},
+    "packages": {
+        "pypi", "npm", "crates", "package", "packages", "crate", "pip",
+        "maven", "gradle", "nuget", "rubygems", "golang",
+    },
     "ai": {"huggingface", "llm", "llms", "gguf", "arxiv", "checkpoint"},
     "science": {"pubmed", "crossref", "doi", "journal", "systematic", "preprint", "clinical"},
     "government": {"census", "govinfo", "government", "datagov"},
@@ -86,6 +89,19 @@ _ERROR_REPORT = re.compile(
 )
 
 
+GO_MODULE = re.compile(r"[a-z0-9.-]+\.[a-z]{2,}(?:/[\w.\-~]+)+")
+MAVEN_COORDINATE = re.compile(r"[\w.\-]+\.[\w.\-]+:[\w.\-]+")
+
+
+def names_package_coordinate(query: str) -> bool:
+    """A Go module path or Maven group:artifact names a package without any keyword."""
+    return any(
+        GO_MODULE.fullmatch(token) or MAVEN_COORDINATE.fullmatch(token)
+        for token in re.findall(r"[\w.\-/:~]+", query)
+        if not token.startswith(("http:", "https:"))
+    )
+
+
 def looks_like_error_report(query: str) -> bool:
     """Error messages and crash reports, which are usually answered in issue threads."""
     return bool(_ERROR_REPORT.search(query))
@@ -100,6 +116,10 @@ def provider_categories(query: str, intent: str) -> tuple[Category, ...]:
         categories.insert(0, "programming")
     if ADVISORY_ID.search(query) and "security" not in categories:
         categories.insert(0, "security")
+    if names_package_coordinate(query):
+        if "packages" in categories:
+            categories.remove("packages")
+        categories.insert(0, "packages")
     if intent_category := _INTENT_CATEGORIES.get(intent):
         if intent_category not in categories:
             categories.append(intent_category)

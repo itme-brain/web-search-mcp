@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 import re
 
+from trawlr.config.routing import GO_MODULE, MAVEN_COORDINATE
+
 # Cue word -> (OSV ecosystem, deps.dev system). deps.dev has no Packagist.
 ECOSYSTEM_CUES: dict[str, tuple[str, str | None]] = {
     **dict.fromkeys(("pypi", "pip", "python"), ("PyPI", "PYPI")),
@@ -27,8 +29,6 @@ _FILLER = frozenset({
 })
 _TOKEN = re.compile(r"@?[\w][\w.\-/:@+]*")
 _VERSION = re.compile(r"v?\d+(?:\.\d+)+(?:[-+][\w.]+)?|v\d+")
-_GO_MODULE = re.compile(r"[a-z0-9.-]+\.[a-z]{2,}(?:/[\w.\-~]+)+")
-_MAVEN_COORDINATE = re.compile(r"[\w.\-]+\.[\w.\-]+:[\w.\-]+")
 
 
 @dataclass(frozen=True)
@@ -40,9 +40,9 @@ class PackageRef:
 
 
 def _shape_ecosystem(name: str) -> str | None:
-    if _GO_MODULE.fullmatch(name):
+    if GO_MODULE.fullmatch(name):
         return "Go"
-    if _MAVEN_COORDINATE.fullmatch(name):
+    if MAVEN_COORDINATE.fullmatch(name):
         return "Maven"
     if name.startswith("@") and "/" in name:
         return "npm"

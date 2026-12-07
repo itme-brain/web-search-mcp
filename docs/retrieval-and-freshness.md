@@ -88,6 +88,12 @@ Each result gains its citation count, and a paper with an open-access copy links
 to that copy, so `read` reaches the full text; the DOI stays in the snippet.
 Enrichment has a two-second budget and never fails the Crossref results; a rate
 limit pauses it until OpenAlex's reset.
+deps.dev answers exact package names in Go, Maven, NuGet, and RubyGems, the
+ecosystems without their own provider: the latest version, licences, known
+advisories, and source repository, for the version named in the query or the
+latest. A Go module path or Maven `group:artifact` routes to it without any
+keyword. deps.dev has no keyword search, so PyPI, npm, and crates.io keep their
+own providers.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
 cannot establish a publication date. GitHub searches repositories, or issues
@@ -114,6 +120,7 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [Hacker News search API](https://hn.algolia.com/api)
 [OSV API](https://google.github.io/osv.dev/api/)
 [OpenAlex API](https://docs.openalex.org/)
+[deps.dev API](https://docs.deps.dev/api/v3/)
 [GitHub search rate limits](https://docs.github.com/en/rest/search/search#rate-limit)
 
 ## Fetching and freshness
