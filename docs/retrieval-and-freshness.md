@@ -77,12 +77,15 @@ and pipeline when adding sources.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
 cannot establish a publication date. Stack Exchange searches Stack Overflow,
-and Hugging Face searches model repositories. Data.gov returns catalog metadata.
+and Hugging Face searches model repositories. Hacker News searches stories through
+Algolia, keeps those with at least three comments, and links each result to its
+discussion page. Data.gov returns catalog metadata.
 EDGAR availability depends on the SEC's access rules for the deployment's
 network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [GDELT DOC API](https://blog.gdeltproject.org/gdelt-doc-2-0-api-debuts/)
 [Stack Exchange advanced search](https://api.stackexchange.com/docs/advanced-search)
 [Hugging Face Hub endpoints](https://huggingface.co/docs/hub/api)
+[Hacker News search API](https://hn.algolia.com/api)
 
 ## Fetching and freshness
 

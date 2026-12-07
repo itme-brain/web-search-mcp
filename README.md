@@ -126,7 +126,8 @@ discovery when the first group underfills.
 | Query topic | Providers |
 |---|---|
 | General knowledge | Wikipedia and Wikidata |
-| Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub and Stack Overflow |
+| Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub, Stack Overflow, and Hacker News |
+| Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
 | Packages | PyPI exact package lookup, npm, crates.io |
 | AI and ML | Hugging Face model metadata, arXiv, Crossref, GitHub |
 | Science | arXiv, PubMed, Crossref |

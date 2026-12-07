@@ -5,7 +5,7 @@ from typing import Literal
 
 Category = Literal[
     "general", "programming", "packages", "ai", "science", "news",
-    "economics", "government", "finance", "geography",
+    "economics", "government", "finance", "geography", "discussion",
 ]
 
 _CATEGORY_TERMS: dict[Category, set[str]] = {
@@ -17,6 +17,7 @@ _CATEGORY_TERMS: dict[Category, set[str]] = {
     "economics": {"gdp", "inflation", "unemployment", "economic", "economics", "fred", "bls"},
     "geography": {"geography", "geographic", "geospatial", "coordinates", "wikidata"},
     "programming": {"github", "stackoverflow", "python", "javascript", "rust", "typescript", "kubernetes"},
+    "discussion": {"hn", "hackernews", "ycombinator"},
 }
 _INTENT_CATEGORIES: dict[str, Category] = {
     "technical_documentation": "programming",

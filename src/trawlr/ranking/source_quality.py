@@ -23,6 +23,8 @@ _SOCIAL_DOMAINS = {
     "www.facebook.com", "www.linkedin.com", "www.quora.com", "www.x.com",
 }
 
+_FORUM_DOMAINS = {"news.ycombinator.com"}
+
 _QUERY_ENTITY_STOPWORDS = frozenset({
     "about", "and", "async", "between", "compare", "comparison", "differences",
     "documentation", "for", "from", "latest", "library", "runtime", "rust",
@@ -42,6 +44,8 @@ SOURCE_TYPE_ALIASES = {
     "mailing_list": "mailing_list",
     "qa": "qa",
     "stackoverflow": "qa",
+    "forum": "forum",
+    "discussion": "forum",
     "blog": "blog",
     "pdf": "pdf",
     "paper": "paper",
@@ -76,6 +80,8 @@ def source_type(url: str) -> str:
         return "mailing_list"
     if "stackoverflow.com" in domain or "stackexchange.com" in domain:
         return "qa"
+    if domain in _FORUM_DOMAINS:
+        return "forum"
     return "web"
 
 
@@ -110,6 +116,7 @@ def source_boost(kind: str) -> float:
         "issue_tracker": -0.01,
         "mailing_list": 0.035,
         "qa": 0.015,
+        "forum": 0.005,
         "pdf": 0.012,
         "paper": 0.012,
         "web": 0.0,

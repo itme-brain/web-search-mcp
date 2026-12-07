@@ -16,7 +16,7 @@ from trawlr.http import urls as url_utils
 from trawlr.http import validators
 from trawlr.config import freshness, routing
 from trawlr.config.settings import settings
-from trawlr.discovery import catalogs, publications, references
+from trawlr.discovery import catalogs, community, publications, references
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, public_url
 from trawlr.discovery.sites import SiteDirectory
 from trawlr.ranking import source_quality
@@ -53,6 +53,7 @@ class SearXNG(Provider):
 def _configured_providers() -> tuple[Provider, ...]:
     providers: list[Provider] = [
         references.ReferenceDocs(), catalogs.Wikipedia(), catalogs.Wikidata(), catalogs.GitHub(), catalogs.StackExchange(),
+        community.HackerNews(),
         catalogs.PyPI(), catalogs.Npm(), catalogs.Crates(), catalogs.HuggingFace(),
         publications.Arxiv(), publications.PubMed(), publications.Crossref(),
         catalogs.WorldBank(),
