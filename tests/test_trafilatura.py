@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import patch
+from trawlr.extraction import html
 
-from tests.conftest import server_module
 
 
 class TestExtractMarkdown:
@@ -10,7 +10,7 @@ class TestExtractMarkdown:
         result = {"html": "<html><body><p>test</p></body></html>", "markdown": "raw md"}
 
         with patch("trawlr.extraction.html.trafilatura.extract", return_value=long_text) as mock:
-            output = server_module.extract_markdown(result)
+            output = html.extract_markdown(result)
             mock.assert_called_once()
             assert output == long_text.rstrip()
 
@@ -21,7 +21,7 @@ class TestExtractMarkdown:
         }
 
         with patch("trawlr.extraction.html.trafilatura.extract", return_value="x"):
-            output = server_module.extract_markdown(result)
+            output = html.extract_markdown(result)
             assert output == "fit content here"
 
     def test_falls_back_when_trafilatura_returns_none(self):
@@ -31,7 +31,7 @@ class TestExtractMarkdown:
         }
 
         with patch("trawlr.extraction.html.trafilatura.extract", return_value=None):
-            output = server_module.extract_markdown(result)
+            output = html.extract_markdown(result)
             assert output == "fit md"
 
     def test_falls_back_when_trafilatura_raises(self):
@@ -41,42 +41,42 @@ class TestExtractMarkdown:
         }
 
         with patch("trawlr.extraction.html.trafilatura.extract", side_effect=Exception("boom")):
-            output = server_module.extract_markdown(result)
+            output = html.extract_markdown(result)
             assert output == "string markdown"
 
     def test_no_html_uses_crawl4ai_markdown_dict(self):
         result = {"markdown": {"fit_markdown": "fit", "raw_markdown": "raw"}}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "fit"
 
     def test_no_html_uses_crawl4ai_markdown_string(self):
         result = {"markdown": "just a string"}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "just a string"
 
     def test_no_html_no_markdown_uses_cleaned_html(self):
         result = {"cleaned_html": "<p>cleaned</p>"}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "<p>cleaned</p>"
 
     def test_no_fields_returns_none(self):
         result = {}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output is None
 
     def test_fit_markdown_preferred_over_raw(self):
         result = {"markdown": {"fit_markdown": "fit", "raw_markdown": "raw"}}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "fit"
 
     def test_raw_markdown_when_fit_empty(self):
         result = {"markdown": {"fit_markdown": "", "raw_markdown": "raw"}}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "raw"
 
     def test_strips_pilcrow_anchor_links(self):
         result = {"markdown": "# Title[¶](#title)\n\nBody text."}
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert output == "# Title\n\nBody text."
 
     def test_drops_dense_link_soup_lines(self):
@@ -87,7 +87,7 @@ class TestExtractMarkdown:
                 "Body paragraph."
             )
         }
-        output = server_module.extract_markdown(result)
+        output = html.extract_markdown(result)
         assert "[One](a)" not in output
         assert "Body paragraph." in output
 
@@ -106,7 +106,7 @@ class TestDocumentMetadata:
             description="A short description.",
         )
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", return_value=doc):
-            metadata = server_module._extract_html_metadata("<html>...</html>")
+            metadata = html._extract_html_metadata("<html>...</html>")
         assert metadata == {
             "author": "Jane Doe",
             "date": "2024-01-15",
@@ -115,30 +115,30 @@ class TestDocumentMetadata:
         }
 
     def test_empty_html_returns_empty_dict(self):
-        assert server_module._extract_html_metadata(None) == {}
-        assert server_module._extract_html_metadata("") == {}
+        assert html._extract_html_metadata(None) == {}
+        assert html._extract_html_metadata("") == {}
 
     def test_extract_metadata_returning_none_yields_empty_dict(self):
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", return_value=None):
-            assert server_module._extract_html_metadata("<html/>") == {}
+            assert html._extract_html_metadata("<html/>") == {}
 
     def test_extract_metadata_raising_yields_empty_dict(self):
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", side_effect=Exception("boom")):
-            assert server_module._extract_html_metadata("<html/>") == {}
+            assert html._extract_html_metadata("<html/>") == {}
 
     def test_build_document_metadata_adds_word_count(self):
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", return_value=self._doc()):
-            metadata = server_module.build_document_metadata("<html/>", "one two three four five")
+            metadata = html.build_document_metadata("<html/>", "one two three four five")
         assert metadata == {"word_count": 5, "language": "en"}
 
     def test_build_document_metadata_strips_none_fields(self):
-        metadata = server_module.build_document_metadata(None, "one two three")
+        metadata = html.build_document_metadata(None, "one two three")
         assert metadata == {"word_count": 3, "language": "en"}
 
     def test_build_document_metadata_keeps_populated_fields(self):
         doc = self._doc(author="Alice", date="2024-03-01")
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", return_value=doc):
-            metadata = server_module.build_document_metadata("<html/>", "hello world")
+            metadata = html.build_document_metadata("<html/>", "hello world")
         assert metadata == {
             "author": "Alice",
             "date": "2024-03-01",
@@ -155,7 +155,7 @@ class TestDocumentMetadata:
             "```python\nprint('x')\n```\n"
         )
         with patch("trawlr.extraction.html.trafilatura.extract_metadata", return_value=self._doc()):
-            metadata = server_module.build_document_metadata("<html/>", content)
+            metadata = html.build_document_metadata("<html/>", content)
         assert "headings" not in metadata
         assert "code_blocks" not in metadata
         assert "outgoing_links" not in metadata
@@ -165,26 +165,26 @@ class TestDocumentMetadata:
 class TestTableSeparatorStrip:
     def test_strips_basic_separator_row(self):
         text = "| A | B |\n| --- | --- |\n| 1 | 2 |"
-        out = server_module._strip_table_separator_rows(text)
+        out = html._strip_table_separator_rows(text)
         assert out == "| A | B |\n| 1 | 2 |"
 
     def test_strips_alignment_variants(self):
         text = "| A | B | C |\n| :--- | :---: | ---: |\n| 1 | 2 | 3 |"
-        out = server_module._strip_table_separator_rows(text)
+        out = html._strip_table_separator_rows(text)
         assert "---" not in out
         assert "| A | B | C |" in out
         assert "| 1 | 2 | 3 |" in out
 
     def test_preserves_data_rows_that_contain_dashes(self):
         text = "| Name | Value |\n| --- | --- |\n| foo-bar | baz-qux |"
-        out = server_module._strip_table_separator_rows(text)
+        out = html._strip_table_separator_rows(text)
         assert "foo-bar" in out
         assert "baz-qux" in out
 
     def test_noop_when_no_table(self):
         text = "Just a paragraph with --- dashes but no table pipes."
-        assert server_module._strip_table_separator_rows(text) == text
+        assert html._strip_table_separator_rows(text) == text
 
     def test_preserves_horizontal_rules(self):
         text = "heading\n\n---\n\nbody"
-        assert server_module._strip_table_separator_rows(text) == text
+        assert html._strip_table_separator_rows(text) == text

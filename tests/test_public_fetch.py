@@ -5,10 +5,11 @@ import gzip
 import httpx
 import pytest
 
-from tests.conftest import PUBLIC_TEST_IP, mock_transport, server_module
+from tests.conftest import PUBLIC_TEST_IP, mock_transport
 from trawlr.crawling import operations
 from trawlr.extraction import documents, pdf
 from trawlr.http import public, validators
+from trawlr.tools import evidence as evidence_tool
 
 
 def _redirecting(location: str, *, body: bytes = b"hello"):
@@ -57,7 +58,7 @@ async def test_read_reports_error_for_redirect_into_private_network(fake_dns):
         return httpx.Response(200, content=b"SECRET")
 
     with mock_transport(handler):
-        response = await server_module.read_url_impl("https://public.example/redirect.txt")
+        response = await evidence_tool.read_url_impl("https://public.example/redirect.txt")
     assert response["status"] == "error"
     assert "private or reserved target" in response["error"]
     assert "SECRET" not in str(response)

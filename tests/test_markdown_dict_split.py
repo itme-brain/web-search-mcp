@@ -5,7 +5,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from tests.conftest import URLS_A, make_search_results, server_module
+from tests.conftest import URLS_A, make_search_results
+from trawlr import server
+from trawlr.presentation import formatters
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -45,7 +48,7 @@ async def test_search_dict_carries_full_structured_fields():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl("test", num_results=2)
+        payload = await search_tool.search_impl("test", num_results=2)
 
     first = payload["results"][0]
     # search dict carries compact scripting metadata without duplicate chunk fields.
@@ -66,7 +69,7 @@ async def test_search_markdown_does_not_leak_metadata_fields():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        markdown = await server_module.search.fn("test")
+        markdown = await server.search.fn("test")
 
     for field in _LEAKY_FIELDS:
         assert f"{field}:" not in markdown, (
@@ -77,7 +80,7 @@ async def test_search_markdown_does_not_leak_metadata_fields():
 def test_search_markdown_separates_results_with_horizontal_rules():
     """Each result must be visually separated so the LLM reads them as
     distinct units rather than one flowing document."""
-    markdown = server_module.format_search_results({
+    markdown = formatters.format_search_results({
         "query": "q",
         "results": [
             {"rank": 1, "title": "A", "url": "https://a", "domain": "a", "content": "Alpha body."},
@@ -97,7 +100,7 @@ def test_search_markdown_separates_results_with_horizontal_rules():
 def test_search_markdown_marks_snippet_fallback_results():
     """When a page fails to scrape, the formatter should mark the
     snippet-fallback result so the LLM can tell full-text from snippet."""
-    markdown = server_module.format_search_results({
+    markdown = formatters.format_search_results({
         "query": "q",
         "results": [
             {"rank": 1, "title": "Full", "url": "https://a", "domain": "a",
@@ -115,7 +118,7 @@ def test_search_markdown_marks_snippet_fallback_results():
 
 
 def test_search_warning_lines_are_rendered_as_issues():
-    markdown = server_module.format_search_results({
+    markdown = formatters.format_search_results({
         "query": "web search tools tutorial",
         "results": [],
         "meta": {
@@ -164,7 +167,7 @@ async def test_map_markdown_does_not_leak_metadata_fields():
         patch("trawlr.discovery.sites.sitemap_urls", AsyncMock(return_value=[])),
         patch("trawlr.discovery.sites.navigation", discover_mock),
     ):
-        response = await server_module.map.fn("https://docs.example.com")
+        response = await server.map.fn("https://docs.example.com")
     markdown = response.content[0].text
 
     for field in _LEAKY_FIELDS + ["link_type", "discovered_from", "domain"]:

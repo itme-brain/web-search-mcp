@@ -5,17 +5,17 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from tenacity import wait_none
+from trawlr.crawling import operations as crawl_operations
 
-from tests.conftest import server_module
 
 
 @pytest.fixture(autouse=True)
 def _no_retry_backoff():
     """Skip exponential backoff sleeps during tests."""
-    original = server_module._crawl_post.retry.wait
-    server_module._crawl_post.retry.wait = wait_none()
+    original = crawl_operations._crawl_post.retry.wait
+    crawl_operations._crawl_post.retry.wait = wait_none()
     yield
-    server_module._crawl_post.retry.wait = original
+    crawl_operations._crawl_post.retry.wait = original
 
 
 def _fake_5xx_response() -> httpx.Response:
@@ -33,25 +33,25 @@ def _fake_success_response() -> MagicMock:
 class TestIsRetryableCrawlError:
     def test_5xx_is_retryable(self):
         exc = httpx.HTTPStatusError("bad", request=MagicMock(), response=_fake_5xx_response())
-        assert server_module._is_retryable_crawl_error(exc) is True
+        assert crawl_operations._is_retryable_crawl_error(exc) is True
 
     def test_4xx_is_not_retryable(self):
         req = httpx.Request("POST", "http://crawl4ai:11235/crawl")
         exc = httpx.HTTPStatusError(
             "bad", request=req, response=httpx.Response(404, request=req),
         )
-        assert server_module._is_retryable_crawl_error(exc) is False
+        assert crawl_operations._is_retryable_crawl_error(exc) is False
 
     def test_transport_error_is_retryable(self):
         exc = httpx.ConnectError("refused")
-        assert server_module._is_retryable_crawl_error(exc) is True
+        assert crawl_operations._is_retryable_crawl_error(exc) is True
 
     def test_timeout_is_retryable(self):
         exc = httpx.ReadTimeout("slow")
-        assert server_module._is_retryable_crawl_error(exc) is True
+        assert crawl_operations._is_retryable_crawl_error(exc) is True
 
     def test_unrelated_error_is_not_retryable(self):
-        assert server_module._is_retryable_crawl_error(ValueError("nope")) is False
+        assert crawl_operations._is_retryable_crawl_error(ValueError("nope")) is False
 
 
 @pytest.mark.asyncio
@@ -68,7 +68,7 @@ async def test_crawl_post_retries_on_5xx_then_succeeds():
     mock_client = MagicMock()
     mock_client.post = AsyncMock(side_effect=[fail_resp, success_resp])
 
-    data = await server_module._crawl_post(mock_client, "https://example.com", priority=8)
+    data = await crawl_operations._crawl_post(mock_client, "https://example.com", priority=8)
 
     assert data == {"results": [{"markdown": "content"}]}
     assert mock_client.post.call_count == 2
@@ -89,7 +89,7 @@ async def test_crawl_post_does_not_retry_on_4xx():
     mock_client.post = AsyncMock(return_value=fail_resp)
 
     with pytest.raises(httpx.HTTPStatusError):
-        await server_module._crawl_post(mock_client, "https://example.com", priority=8)
+        await crawl_operations._crawl_post(mock_client, "https://example.com", priority=8)
 
     assert mock_client.post.call_count == 1
 
@@ -104,7 +104,7 @@ async def test_crawl_post_raises_on_failed_stream_status():
     mock_client.post = AsyncMock(return_value=fail_resp)
 
     with pytest.raises(ValueError, match="boom"):
-        await server_module._crawl_post(mock_client, "https://example.com", priority=8)
+        await crawl_operations._crawl_post(mock_client, "https://example.com", priority=8)
 
 
 @pytest.mark.asyncio
@@ -115,7 +115,7 @@ async def test_crawl_post_authenticates_to_crawl4ai(monkeypatch):
     mock_client.post = AsyncMock(return_value=success_resp)
     monkeypatch.setattr("trawlr.crawling.operations.CRAWL4AI_API_TOKEN", "internal-token")
 
-    await server_module._crawl_post(mock_client, "https://example.com", priority=8)
+    await crawl_operations._crawl_post(mock_client, "https://example.com", priority=8)
 
     assert mock_client.post.await_args.kwargs["headers"] == {
         "Authorization": "Bearer internal-token",

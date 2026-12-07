@@ -3,7 +3,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastmcp import Client
 
-from tests.conftest import URLS_A, make_search_results, server_app, server_module
+from tests.conftest import URLS_A, make_search_results, server_app
+from trawlr.tools import evidence as evidence_tool
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -44,39 +46,39 @@ async def test_url_read_uses_the_same_paged_response_as_evidence():
 @pytest.mark.asyncio
 async def test_search_validates_time_range():
     with pytest.raises(ValueError, match="invalid time_range"):
-        await server_module.search_impl("test query", time_range="decade")
+        await search_tool.search_impl("test query", time_range="decade")
 
 
 @pytest.mark.asyncio
 async def test_search_validates_num_results():
     with pytest.raises(ValueError, match="num_results must be <= 20"):
-        await server_module.search_impl("test query", num_results=50)
+        await search_tool.search_impl("test query", num_results=50)
 
 
 @pytest.mark.asyncio
 async def test_search_validates_domain_filters():
     with pytest.raises(ValueError, match="bare domains"):
-        await server_module.search_impl("test query", include_domains=["example.com/path"])
+        await search_tool.search_impl("test query", include_domains=["example.com/path"])
 
 
 @pytest.mark.asyncio
 async def test_read_rejects_private_ip_urls():
     with pytest.raises(ValueError, match="private or reserved target"):
-        await server_module.read_url_impl("http://127.0.0.1/admin")
+        await evidence_tool.read_url_impl("http://127.0.0.1/admin")
 
 
 @pytest.mark.asyncio
 async def test_read_rejects_hostnames_that_resolve_private(fake_dns):
     fake_dns["internal.example.test"] = "10.0.0.8"
     with pytest.raises(ValueError, match="private or reserved target"):
-        await server_module.read_url_impl("http://internal.example.test/secret")
+        await evidence_tool.read_url_impl("http://internal.example.test/secret")
 
 
 @pytest.mark.asyncio
 async def test_read_fails_closed_when_dns_lookup_fails(fake_dns):
     fake_dns["unresolvable.example.test"] = OSError("lookup timed out")
     with pytest.raises(ValueError, match="could not resolve host"):
-        await server_module.read_url_impl("https://unresolvable.example.test/page")
+        await evidence_tool.read_url_impl("https://unresolvable.example.test/page")
 
 
 @pytest.mark.asyncio
@@ -89,7 +91,7 @@ async def test_search_returns_structured_json():
         patch("trawlr.storage.pages.scrape_page", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl("test query", num_results=2)
+        payload = await search_tool.search_impl("test query", num_results=2)
 
     assert payload["query"] == "test query"
     assert payload["meta"]["reranker"]["name"] == "flashrank"

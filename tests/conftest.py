@@ -42,52 +42,12 @@ if "trafilatura" not in sys.modules:
     _trafilatura.extract_metadata = lambda *args, **kwargs: None
     sys.modules["trafilatura"] = _trafilatura
 
-# Import the split modules after dependency stubs are in place.
+# Import trawlr only after the dependency stubs above are in place.
 from trawlr.storage import cache  # noqa: E402
-from trawlr import common  # noqa: E402
-from trawlr.crawling import operations as crawl_operations  # noqa: E402
-from trawlr.extraction import documents, file_types, html, pdf  # noqa: E402
-from trawlr.storage import pages  # noqa: E402
-from trawlr.presentation import formatters  # noqa: E402
-from trawlr.ranking import service as ranking_service  # noqa: E402
 from trawlr import server  # noqa: E402
-from trawlr.tools import map as map_tool  # noqa: E402
 from trawlr.tools import search as search_tool  # noqa: E402
 
 server_app = server.mcp
-
-
-class _ServerModuleProxy:
-    """Test facade resolving attributes across split modules.
-
-    Tests reference `server_module.X` — resolve X by walking the split
-    modules in order. `unittest.mock.patch` targets point at the module
-    that defines or imports the runtime use site.
-    """
-    _search_order = (
-        server,
-        search_tool,
-        map_tool,
-        documents,
-        file_types,
-        pdf,
-        html,
-        pages,
-        crawl_operations,
-        ranking_service,
-        common,
-        formatters,
-    )
-
-    def __getattr__(self, name):
-        for mod in self._search_order:
-            if hasattr(mod, name):
-                return getattr(mod, name)
-        raise AttributeError(f"no such attribute across split modules: {name!r}")
-
-
-server_module = _ServerModuleProxy()
-
 
 
 def make_search_results(
@@ -124,7 +84,6 @@ SCRAPE_CONTENT = {
     "https://example.com/b1": "# Page B1\n\nThis is the full content of page B1 with enough text to pass the minimum chunk size threshold for reranking.",
     "https://example.com/b2": "# Page B2\n\nThis is the full content of page B2 with enough text to pass the minimum chunk size threshold for reranking.",
 }
-
 
 
 import httpx as _httpx  # noqa: E402

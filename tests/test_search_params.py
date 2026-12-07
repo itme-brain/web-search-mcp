@@ -2,9 +2,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from tests.conftest import URLS_A, make_search_results, server_module
+from tests.conftest import URLS_A, make_search_results
 from trawlr.discovery import searxng
 from trawlr.http import validators
+from trawlr import common
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -72,7 +74,7 @@ async def test_fallback_engines_used_when_primary_underfills():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        result = await server_module.search_impl(query="test", num_results=3)
+        result = await search_tool.search_impl(query="test", num_results=3)
 
     assert search_mock.call_count == 2
     second_call = search_mock.call_args_list[1]
@@ -95,7 +97,7 @@ async def test_fallback_used_when_candidates_lack_source_diversity():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        await server_module.search_impl(query="test", num_results=3)
+        await search_tool.search_impl(query="test", num_results=3)
 
     assert search_mock.call_count == 2
 
@@ -116,11 +118,11 @@ async def test_cache_key_includes_time_range():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        await server_module.search_impl(query="test", num_results=1)
+        await search_tool.search_impl(query="test", num_results=1)
         assert search_mock.call_count == 2
 
         # same query, different time_range — should NOT hit cache
-        await server_module.search_impl(query="test", num_results=1, time_range="week")
+        await search_tool.search_impl(query="test", num_results=1, time_range="week")
         assert search_mock.call_count == 4
 
 
@@ -144,7 +146,7 @@ async def test_unresponsive_engines_emitted_as_warnings():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(query="test", num_results=2)
+        payload = await search_tool.search_impl(query="test", num_results=2)
 
     # Per-engine failures should NOT flip degraded — multi-engine hedge
     # means one upstream CAPTCHAing is business as usual.
@@ -181,7 +183,7 @@ async def test_search_separates_reranked_chunks_with_ellipsis_gap():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(query="anything", num_results=1)
+        payload = await search_tool.search_impl(query="anything", num_results=1)
 
     content = "\n\n[…]\n\n".join(
         passage["text"] for passage in payload["results"][0]["passages"]
@@ -210,7 +212,7 @@ async def test_search_surfaces_metadata_on_result():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(query="topic", num_results=1)
+        payload = await search_tool.search_impl(query="topic", num_results=1)
 
     assert payload["results"][0]["metadata"] == {
         "author": "Jane Doe",
@@ -235,7 +237,7 @@ async def test_search_omits_metadata_when_empty():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(query="topic", num_results=1)
+        payload = await search_tool.search_impl(query="topic", num_results=1)
 
     assert "metadata" not in payload["results"][0]
 
@@ -269,7 +271,7 @@ async def test_search_impl_accepts_json_quoted_time_range():
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
     with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
-        await server_module.search_impl(query="test", num_results=1, time_range='"day"')
+        await search_tool.search_impl(query="test", num_results=1, time_range='"day"')
 
     params = mock_client.get.call_args_list[0][1]["params"]
     assert params.get("time_range") == "day"
@@ -289,7 +291,7 @@ async def test_search_impl_treats_null_string_language_as_none():
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
     with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
-        await server_module.search_impl(query="test", num_results=1, language="null")
+        await search_tool.search_impl(query="test", num_results=1, language="null")
 
     params = mock_client.get.call_args[1]["params"]
     assert "language" not in params
@@ -308,7 +310,7 @@ async def test_search_impl_strips_json_quoted_language():
     mock_client.__aexit__ = AsyncMock(return_value=None)
 
     with patch("trawlr.extraction.documents.httpx.AsyncClient", return_value=mock_client):
-        await server_module.search_impl(query="test", num_results=1, language='"en"')
+        await search_tool.search_impl(query="test", num_results=1, language='"en"')
 
     params = mock_client.get.call_args[1]["params"]
     assert params.get("language") == "en"
@@ -325,7 +327,7 @@ def test_dedup_unresponsive_engines_handles_list_and_dict_shapes():
         [""],                    # empty engine, skip
         "not-a-shape",           # not a list/tuple/dict, skip
     ]
-    result = server_module.dedup_unresponsive_engines(entries)
+    result = common.dedup_unresponsive_engines(entries)
     assert result == [
         ("google", "CAPTCHA"),
         ("brave", "HTTP 503"),

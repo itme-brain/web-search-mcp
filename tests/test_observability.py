@@ -3,7 +3,11 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from trawlr import observability
-from tests.conftest import URLS_A, make_search_results, server_module
+from tests.conftest import URLS_A, make_search_results
+from trawlr import server
+from trawlr.storage import cache as cache_module
+from trawlr.storage import semantic
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -38,7 +42,7 @@ async def test_search_response_has_request_id_and_records_metrics():
         patch("trawlr.storage.pages.scrape_page", scrape_mock),
         patch("trawlr.ranking.service.rerank_scored", rerank_mock),
     ):
-        payload = await server_module.search_impl("observability query", num_results=1)
+        payload = await search_tool.search_impl("observability query", num_results=1)
 
     assert payload["meta"]["request_id"]
     assert "semantic" in payload["meta"]["timings_ms"]
@@ -72,12 +76,12 @@ def test_prometheus_text_renders_warning_and_semantic_counters():
 @pytest.mark.asyncio
 async def test_prometheus_route_includes_cache_and_semantic_gauges():
     with (
-        patch.object(server_module.cache.page_cache, "stats", AsyncMock(return_value={"hits": 3, "misses": 4})),
-        patch.object(server_module.cache.searxng_cache, "stats", AsyncMock(return_value={"hits": 5, "misses": 6})),
-        patch.object(server_module.cache.seen_urls, "stats", AsyncMock(return_value={"hits": 7, "misses": 8})),
-        patch.object(server_module.semantic, "stats", AsyncMock(return_value={"index_ready": True, "indexed_chunks": 9})),
+        patch.object(cache_module.page_cache, "stats", AsyncMock(return_value={"hits": 3, "misses": 4})),
+        patch.object(cache_module.searxng_cache, "stats", AsyncMock(return_value={"hits": 5, "misses": 6})),
+        patch.object(cache_module.seen_urls, "stats", AsyncMock(return_value={"hits": 7, "misses": 8})),
+        patch.object(semantic, "stats", AsyncMock(return_value={"index_ready": True, "indexed_chunks": 9})),
     ):
-        response = await server_module.prometheus_metrics(None)
+        response = await server.prometheus_metrics(None)
 
     text = response.body.decode()
     assert response.media_type == "text/plain; version=0.0.4; charset=utf-8"

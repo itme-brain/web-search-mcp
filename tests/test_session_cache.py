@@ -3,7 +3,8 @@ from unittest.mock import AsyncMock, patch
 
 from trawlr.storage import cache as cache_module
 import pytest
-from tests.conftest import SCRAPE_CONTENT, URLS_A, URLS_B, make_search_results, server_module
+from tests.conftest import SCRAPE_CONTENT, URLS_A, URLS_B, make_search_results
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -92,11 +93,11 @@ async def test_repeat_query_skips_searxng_and_scrape(patched_backends):
     calls are skipped but rerank runs against the cached chunks each
     time. Response content should match even though timings differ.
     """
-    r1 = await server_module.search_impl("test query", num_results=3)
+    r1 = await search_tool.search_impl("test query", num_results=3)
     patched_backends["search"].reset_mock()
     patched_backends["scrape"].reset_mock()
     patched_backends["rerank"].reset_mock()
-    r2 = await server_module.search_impl("test query", num_results=3)
+    r2 = await search_tool.search_impl("test query", num_results=3)
 
     patched_backends["search"].assert_not_called()
     patched_backends["scrape"].assert_not_called()
@@ -107,9 +108,9 @@ async def test_repeat_query_skips_searxng_and_scrape(patched_backends):
 @pytest.mark.asyncio
 async def test_searxng_cache_key_normalizes_whitespace_and_case(patched_backends):
     """Query text normalization (lower + strip) collapses to one searxng key."""
-    await server_module.search_impl("Test Query ", num_results=3)
+    await search_tool.search_impl("Test Query ", num_results=3)
     patched_backends["search"].reset_mock()
-    await server_module.search_impl("  test query", num_results=3)
+    await search_tool.search_impl("  test query", num_results=3)
     patched_backends["search"].assert_not_called()
 
 
@@ -130,8 +131,8 @@ async def test_searxng_cache_key_includes_num_results():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        small = await server_module.search_impl("cached query", num_results=1)
-        large = await server_module.search_impl("cached query", num_results=3)
+        small = await search_tool.search_impl("cached query", num_results=1)
+        large = await search_tool.search_impl("cached query", num_results=3)
 
     assert len(small["results"]) == 1
     assert len(large["results"]) == 3
@@ -169,10 +170,10 @@ async def test_concurrent_searches_single_flight_to_searxng():
     ):
         # Fire two concurrent searches for the same query.
         task_a = asyncio.create_task(
-            server_module.search_impl("concurrent query", num_results=3)
+            search_tool.search_impl("concurrent query", num_results=3)
         )
         task_b = asyncio.create_task(
-            server_module.search_impl("concurrent query", num_results=3)
+            search_tool.search_impl("concurrent query", num_results=3)
         )
         # Yield enough turns so both tasks reach the in-flight gate.
         for _ in range(5):
@@ -192,9 +193,9 @@ async def test_searxng_cache_ignores_filter_changes(patched_backends):
     The whole point of dropping filters from the cache key — filter
     variations don't thrash the upstream call.
     """
-    await server_module.search_impl("fixed query", num_results=3)
+    await search_tool.search_impl("fixed query", num_results=3)
     patched_backends["search"].reset_mock()
-    await server_module.search_impl(
+    await search_tool.search_impl(
         "fixed query", num_results=3,
         include_domains=["example.com"],
     )
@@ -221,13 +222,13 @@ async def test_query_cache_miss_on_different_query_triggers_fresh_pipeline():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        await server_module.search_impl("test query", num_results=3)
+        await search_tool.search_impl("test query", num_results=3)
 
         search_mock.reset_mock()
         scrape_mock.reset_mock()
         rerank_mock.reset_mock()
 
-        await server_module.search_impl("different query", num_results=3)
+        await search_tool.search_impl("different query", num_results=3)
 
     assert search_mock.call_count == 2
     assert scrape_mock.call_count == 3
@@ -254,12 +255,12 @@ async def test_scrape_cache_reuse_skips_already_scraped_urls():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        await server_module.search_impl("query alpha", num_results=3)
+        await search_tool.search_impl("query alpha", num_results=3)
         assert scrape_mock.call_count == 3
 
         scrape_mock.reset_mock()
 
-        await server_module.search_impl("query beta", num_results=3)
+        await search_tool.search_impl("query beta", num_results=3)
 
     scrape_urls_second = [call.args[0] for call in scrape_mock.call_args_list]
     assert "https://example.com/a2" not in scrape_urls_second
@@ -287,10 +288,10 @@ async def test_seen_recently_urls_annotated_in_subsequent_results():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload1 = await server_module.search_impl("first search", num_results=3)
+        payload1 = await search_tool.search_impl("first search", num_results=3)
         assert all(not item["seen_recently"] for item in payload1["results"])
 
-        payload2 = await server_module.search_impl("second search", num_results=3)
+        payload2 = await search_tool.search_impl("second search", num_results=3)
 
     seen_flags = {item["url"]: item["seen_recently"] for item in payload2["results"]}
     assert seen_flags["https://example.com/a2"] is True
@@ -312,7 +313,7 @@ async def test_none_scrape_result_cached_so_broken_url_not_retried():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        await server_module.search_impl("fail test", num_results=3)
+        await search_tool.search_impl("fail test", num_results=3)
         assert scrape_mock.call_count == 3
 
         scrape_mock.reset_mock()
@@ -321,7 +322,7 @@ async def test_none_scrape_result_cached_so_broken_url_not_retried():
             ["https://example.com/a2", "https://example.com/new1"], prefix="Retry"
         )
 
-        await server_module.search_impl("retry test", num_results=2)
+        await search_tool.search_impl("retry test", num_results=2)
 
     scrape_urls = [call.args[0] for call in scrape_mock.call_args_list]
     assert "https://example.com/a2" not in scrape_urls
@@ -339,7 +340,7 @@ async def test_tool_works_without_session_context():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        result = await server_module.search_impl("direct call", num_results=2)
+        result = await search_tool.search_impl("direct call", num_results=2)
 
     assert result["query"] == "direct call"
     assert result["results"][0]["url"] == "https://example.com/a1"
@@ -357,7 +358,7 @@ async def test_rerank_failure_falls_back_to_search_order():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl("fallback query", num_results=2)
+        payload = await search_tool.search_impl("fallback query", num_results=2)
 
     assert payload["meta"]["degraded"] is True
     assert any(w["type"] == "rerank_failed" for w in payload["meta"]["warnings"])
@@ -375,7 +376,7 @@ async def test_search_failure_returns_empty_degraded_payload():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl("failed query", num_results=2)
+        payload = await search_tool.search_impl("failed query", num_results=2)
 
     assert payload["results"] == []
     assert payload["meta"]["degraded"] is True
@@ -395,7 +396,7 @@ async def test_include_domains_filters_results():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(
+        payload = await search_tool.search_impl(
             "python tutorial",
             num_results=2,
             include_domains=["docs.python.org"],
@@ -419,7 +420,7 @@ async def test_exclude_domains_filters_results():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(
+        payload = await search_tool.search_impl(
             "python tutorial",
             num_results=3,
             exclude_domains=["example.com"],
@@ -441,7 +442,7 @@ async def test_scrape_top_is_auto_bounded_by_num_results():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(
+        payload = await search_tool.search_impl(
             "bounded", num_results=2,
         )
 
@@ -468,7 +469,7 @@ async def test_final_results_are_domain_diversified():
         patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
-        payload = await server_module.search_impl(
+        payload = await search_tool.search_impl(
             "diverse query",
             num_results=4,
             
@@ -517,12 +518,12 @@ async def test_kvcache_set_many_persists_large_batch():
 @pytest.mark.asyncio
 async def test_cache_survives_across_calls(patched_backends):
     """Cache state lives in Valkey and survives across impl calls."""
-    r1 = await server_module.search_impl("cross-call query", num_results=2)
+    r1 = await search_tool.search_impl("cross-call query", num_results=2)
 
     patched_backends["search"].reset_mock()
     patched_backends["scrape"].reset_mock()
 
-    r2 = await server_module.search_impl("cross-call query", num_results=2)
+    r2 = await search_tool.search_impl("cross-call query", num_results=2)
 
     patched_backends["search"].assert_not_called()
     patched_backends["scrape"].assert_not_called()

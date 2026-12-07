@@ -7,8 +7,11 @@ import pytest
 from trawlr.extraction import documents
 from trawlr.storage import cache as cache_module
 from trawlr.extraction.providers import wikimedia
-from tests.conftest import mock_transport, server_module
+from tests.conftest import mock_transport
 from trawlr.http import urls as url_utils
+from trawlr import server
+from trawlr.extraction import file_types
+from trawlr.storage import pages
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -44,7 +47,7 @@ class _FakePdfReader:
 async def test_read_rejects_invalid_evidence_references():
     for target in ("", "notaurl"):
         with pytest.raises(ValueError, match="invalid evidence id"):
-            await server_module.read.fn(target)
+            await server.read.fn(target)
 
 
 @pytest.mark.asyncio
@@ -62,7 +65,7 @@ async def test_extract_urls_single_url_returns_markdown():
     })
 
     with patch("trawlr.extraction.documents.fetch_document", extract_mock):
-        payload = await server_module.read.fn("https://example.com/file.docx")
+        payload = await server.read.fn("https://example.com/file.docx")
     payload_text = payload.content[0].text
 
     assert "https://example.com/file.docx" in payload_text
@@ -88,7 +91,7 @@ async def test_single_extract_markdown_omits_redundant_success_header():
     })
 
     with patch("trawlr.extraction.documents.fetch_document", extract_mock):
-        payload = await server_module.read.fn("https://example.com/page")
+        payload = await server.read.fn("https://example.com/page")
 
     payload_text = payload.content[0].text
     assert not payload_text.startswith("succeeded:")
@@ -218,7 +221,7 @@ async def test_read_wikipedia_uses_action_api():
             return _FakeResponse()
 
     with patch("trawlr.extraction.providers.wikimedia.httpx.AsyncClient", _FakeClient):
-        response = await server_module.read.fn("https://en.wikipedia.org/wiki/Artificial_intelligence")
+        response = await server.read.fn("https://en.wikipedia.org/wiki/Artificial_intelligence")
         result = response.structured_content
 
     url, params, headers = _FakeClient.last_request
@@ -235,21 +238,21 @@ async def test_read_wikipedia_uses_action_api():
 
 
 def test_guess_file_type_supports_binary_and_text_formats():
-    assert server_module.guess_file_type(
+    assert file_types.guess_file_type(
         "https://example.com/file.docx",
         "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     ) == "docx"
-    assert server_module.guess_file_type(
+    assert file_types.guess_file_type(
         "https://example.com/slides.pptx",
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     ) == "pptx"
-    assert server_module.guess_file_type(
+    assert file_types.guess_file_type(
         "https://example.com/sheet.xlsx",
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ) == "xlsx"
-    assert server_module.guess_file_type("https://example.com/data.json", "application/json") == "json"
-    assert server_module.guess_file_type("https://example.com/config.yaml", "application/yaml") == "yaml"
-    assert server_module.guess_file_type("https://example.com/notes.txt", "text/plain; charset=utf-8") == "text"
+    assert file_types.guess_file_type("https://example.com/data.json", "application/json") == "json"
+    assert file_types.guess_file_type("https://example.com/config.yaml", "application/yaml") == "yaml"
+    assert file_types.guess_file_type("https://example.com/notes.txt", "text/plain; charset=utf-8") == "text"
 
 
 @pytest.mark.asyncio
@@ -258,7 +261,7 @@ async def test_detect_file_type_prefers_head_content_type_when_specific():
         patch("trawlr.extraction.documents._head_content_type", AsyncMock(return_value="text/html")),
         patch("trawlr.extraction.documents._sniff_content_type", AsyncMock(return_value="application/pdf")),
     ):
-        file_type, content_type = await server_module._detect_file_type("https://example.com/download")
+        file_type, content_type = await documents._detect_file_type("https://example.com/download")
 
     assert file_type == "html"
     assert content_type == "text/html"
@@ -270,7 +273,7 @@ async def test_detect_file_type_falls_back_to_head_content_type():
         patch("trawlr.extraction.documents._sniff_content_type", AsyncMock(return_value=None)),
         patch("trawlr.extraction.documents._head_content_type", AsyncMock(return_value="text/plain; charset=utf-8")),
     ):
-        file_type, content_type = await server_module._detect_file_type("https://example.com/notes")
+        file_type, content_type = await documents._detect_file_type("https://example.com/notes")
 
     assert file_type == "text"
     assert content_type == "text/plain"
@@ -282,7 +285,7 @@ async def test_detect_file_type_sniffs_when_head_is_generic():
         patch("trawlr.extraction.documents._head_content_type", AsyncMock(return_value="application/octet-stream")),
         patch("trawlr.extraction.documents._sniff_content_type", AsyncMock(return_value="application/pdf")),
     ):
-        file_type, content_type = await server_module._detect_file_type("https://example.com/download")
+        file_type, content_type = await documents._detect_file_type("https://example.com/download")
 
     assert file_type == "pdf"
     assert content_type == "application/pdf"
@@ -294,7 +297,7 @@ async def test_sniff_content_type_bails_when_range_is_ignored():
         return httpx.Response(200, headers={"content-length": "8"}, content=b"%PDF-1.7")
 
     with mock_transport(handler):
-        assert await server_module._sniff_content_type("https://example.com/file.pdf") is None
+        assert await documents._sniff_content_type("https://example.com/file.pdf") is None
 
 
 @pytest.mark.asyncio
@@ -319,7 +322,7 @@ async def test_failure_entries_get_short_ttl():
     url = "https://example.com/failed"
     fake_scrape = AsyncMock(return_value={"content": None, "title": None, "metadata": {}})
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        await server_module.scrape_cached(url, cache_module.page_cache)
+        await pages.scrape_cached(url, cache_module.page_cache)
 
     # Inspect the raw Valkey TTL on the key.
     normalized = url_utils.normalize_url(url)
@@ -339,7 +342,7 @@ async def test_success_entries_get_default_ttl():
     )
     fake_scrape = AsyncMock(return_value={"content": content, "title": "OK", "metadata": {}})
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        await server_module.scrape_cached(url, cache_module.page_cache)
+        await pages.scrape_cached(url, cache_module.page_cache)
 
     normalized = url_utils.normalize_url(url)
     client = cache_module.get_client()
@@ -364,7 +367,7 @@ async def test_scrape_cache_rejects_under_length_floor():
         "metadata": {},
     })
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
+        envelope = await pages.scrape_cached(url, cache_module.page_cache)
 
     # Short content rejected at write time → cached as failure.
     assert envelope["status"] == "error"
@@ -391,7 +394,7 @@ async def test_scrape_cache_rejects_login_wall():
         "content": facebook_wall, "title": "Facebook", "metadata": {},
     })
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
+        envelope = await pages.scrape_cached(url, cache_module.page_cache)
 
     assert envelope["status"] == "error"
     assert envelope["content"] is None
@@ -402,17 +405,17 @@ def test_is_login_wall_heuristic():
         "Log In\nForgot password?\nCreate new account\n"
         "Email or phone number\nPassword\nLog In"
     )
-    assert server_module._is_login_wall(wall) is True
+    assert pages._is_login_wall(wall) is True
     # A real article that mentions login once or twice is not a wall.
     article = (
         "To sign up for the newsletter, enter your email. "
         + "Body content. " * 200  # pushes past the 400-word cap
     )
-    assert server_module._is_login_wall(article) is False
+    assert pages._is_login_wall(article) is False
     # Empty / None / no auth phrases at all.
-    assert server_module._is_login_wall("") is False
-    assert server_module._is_login_wall(None) is False
-    assert server_module._is_login_wall("A short unrelated blurb.") is False
+    assert pages._is_login_wall("") is False
+    assert pages._is_login_wall(None) is False
+    assert pages._is_login_wall("A short unrelated blurb.") is False
 
 
 @pytest.mark.asyncio
@@ -436,11 +439,11 @@ async def test_content_hash_alias_collapses_duplicate_content_at_different_urls(
     })
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
         # First URL writes the canonical entry.
-        await server_module.scrape_cached(
+        await pages.scrape_cached(
             "https://example.com/canonical", cache_module.page_cache,
         )
         # Second URL scrapes identical content.
-        aliased = await server_module.scrape_cached(
+        aliased = await pages.scrape_cached(
             "https://example.com/mirror", cache_module.page_cache,
         )
 
@@ -459,7 +462,7 @@ async def test_content_hash_alias_collapses_duplicate_content_at_different_urls(
 
     # Dereferenced read returns the canonical content but keeps the
     # requested URL in the returned envelope.
-    resolved = await server_module.page_get(
+    resolved = await pages.page_get(
         "https://example.com/mirror", cache_module.page_cache,
     )
     assert resolved["content"] == content
@@ -479,10 +482,10 @@ async def test_dangling_alias_treated_as_miss():
         "content": content, "title": "T", "metadata": {},
     })
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        await server_module.scrape_cached(
+        await pages.scrape_cached(
             "https://example.com/canonical", cache_module.page_cache,
         )
-        await server_module.scrape_cached(
+        await pages.scrape_cached(
             "https://example.com/mirror", cache_module.page_cache,
         )
 
@@ -491,7 +494,7 @@ async def test_dangling_alias_treated_as_miss():
         url_utils.normalize_url("https://example.com/canonical")
     )
 
-    resolved = await server_module.page_get(
+    resolved = await pages.page_get(
         "https://example.com/mirror", cache_module.page_cache,
     )
     assert resolved is None
@@ -513,7 +516,7 @@ async def test_read_sees_search_scrape_as_cache_hit():
         "metadata": {"word_count": 32},
     })
     with patch("trawlr.storage.pages.scrape_page", fake_scrape):
-        envelope = await server_module.scrape_cached(url, cache_module.page_cache)
+        envelope = await pages.scrape_cached(url, cache_module.page_cache)
 
     assert envelope["_schema_version"] == 1
     assert envelope["status"] == "ok"

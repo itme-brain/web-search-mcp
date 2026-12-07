@@ -2,8 +2,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from tests.conftest import make_search_results, server_module
+from tests.conftest import make_search_results
 from trawlr.storage.memory import persist_results as _persist_search_memory
+from trawlr.tools import search as search_tool
 
 
 pytestmark = pytest.mark.usefixtures("searxng_mode")
@@ -88,7 +89,7 @@ async def test_semantic_memory_respects_domain_filters(domain_filters):
             AsyncMock(return_value=[semantic_hit]),
         ),
     ):
-        response = await server_module.search_impl(
+        response = await search_tool.search_impl(
             query="python asyncio taskgroup",
             num_results=3,
             **domain_filters,

@@ -1,14 +1,14 @@
-from tests.conftest import server_module
 from trawlr.extraction import text_utils
 from trawlr.http import urls as url_utils, validators
+from trawlr import common
 
 _normalize_url = url_utils.normalize_url
-dedup_results = server_module.dedup_results
+dedup_results = common.dedup_results
 _dedup_chunks = text_utils.dedup_chunks
-diversify_ranked_entries = server_module.diversify_ranked_entries
+diversify_ranked_entries = common.diversify_ranked_entries
 _chunk_text = text_utils.chunk_text
 _match_domain = validators.match_domain
-filter_results_by_domain = server_module.filter_results_by_domain
+filter_results_by_domain = common.filter_results_by_domain
 
 
 def test_normalize_url_strips_tracking_params():
