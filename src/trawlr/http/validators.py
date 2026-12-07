@@ -1,5 +1,6 @@
 """Input validation and normalization helpers."""
 
+import asyncio
 import fnmatch
 import ipaddress
 import socket
@@ -46,6 +47,11 @@ def validate_positive_int(name: str, value: int, *, maximum: int) -> int:
 
 
 def validate_urls(values: list[str], *, maximum: int) -> list[str]:
+    """Check URL syntax and literal targets without touching DNS.
+
+    Callers that fetch the URLs must still resolve them with
+    `ensure_public_url` (or `validate_public_urls`) before connecting.
+    """
     if not values:
         raise ValueError("urls must not be empty")
     if len(values) > maximum:
@@ -61,6 +67,13 @@ def validate_urls(values: list[str], *, maximum: int) -> list[str]:
     return normalized
 
 
+async def validate_public_urls(values: list[str], *, maximum: int) -> list[str]:
+    """Validate URL syntax, then confirm every host resolves only to public IPs."""
+    normalized = validate_urls(values, maximum=maximum)
+    await asyncio.gather(*(ensure_public_url(url) for url in normalized))
+    return normalized
+
+
 def is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     return any((
         ip.is_private,
@@ -73,37 +86,67 @@ def is_blocked_ip(ip: ipaddress._BaseAddress) -> bool:
     ))
 
 
+class UnsafeTargetError(ValueError):
+    """URL points at, or could not be proven to avoid, non-public address space."""
+
+
+def _unsafe(url: str) -> UnsafeTargetError:
+    return UnsafeTargetError(f"URL resolves to a private or reserved target: {url!r}")
+
+
 def reject_non_public_target(hostname: str | None, *, url: str) -> None:
-    """Reject localhost and DNS targets that resolve to non-public IP space."""
+    """Reject localhost names and literal non-public IPs. Does not resolve DNS."""
     if not hostname:
         raise ValueError(f"invalid URL: {url!r}")
 
     host = hostname.rstrip(".").lower()
     if host == "localhost" or host.endswith(".localhost"):
-        raise ValueError(f"URL resolves to a private or reserved target: {url!r}")
+        raise _unsafe(url)
 
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        ip = None
-
-    if ip is not None:
-        if is_blocked_ip(ip):
-            raise ValueError(f"URL resolves to a private or reserved target: {url!r}")
         return
+    if is_blocked_ip(ip):
+        raise _unsafe(url)
 
+
+async def _getaddrinfo(host: str) -> list:
+    """Non-blocking resolver; a separate function so tests can replace it."""
+    loop = asyncio.get_running_loop()
+    return await loop.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+
+
+async def ensure_public_url(url: str) -> str:
+    """Resolve the URL's host and return one public IP to connect to.
+
+    Fails closed: a lookup error, an empty answer, or any non-public address
+    rejects the URL. Connect to the returned address (DNS pinning) so the
+    host cannot be re-resolved to a different target between check and use.
+    """
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        raise ValueError(f"invalid URL: {url!r}")
+    reject_non_public_target(parsed.hostname, url=url)
+    host = parsed.hostname.rstrip(".").lower()
     try:
-        resolved = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
-    except OSError:
-        return
-
-    for family, _, _, _, sockaddr in resolved:
-        if family in {socket.AF_INET, socket.AF_INET6}:
-            candidate = ipaddress.ip_address(sockaddr[0])
-        else:
-            continue
-        if is_blocked_ip(candidate):
-            raise ValueError(f"URL resolves to a private or reserved target: {url!r}")
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        pass
+    try:
+        records = await _getaddrinfo(host)
+    except OSError as exc:
+        raise UnsafeTargetError(f"could not resolve host for URL {url!r}: {exc}") from exc
+    addresses = [
+        ipaddress.ip_address(sockaddr[0])
+        for family, _, _, _, sockaddr in records
+        if family in {socket.AF_INET, socket.AF_INET6}
+    ]
+    if not addresses:
+        raise UnsafeTargetError(f"could not resolve host for URL {url!r}")
+    if any(is_blocked_ip(address) for address in addresses):
+        raise _unsafe(url)
+    return str(next((address for address in addresses if address.version == 4), addresses[0]))
 
 
 def normalize_domains(domains: list[str] | None, *, field_name: str) -> list[str]:

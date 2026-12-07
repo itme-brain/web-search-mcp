@@ -2,13 +2,13 @@
 
 from io import BytesIO
 
-import httpx
 
 from trawlr.common import _normalize_url
 from trawlr.config.settings import MAX_PDF_BYTES, REQUEST_TIMEOUT, _DOWNLOAD_CHUNK_BYTES, _WHITESPACE
 from trawlr.extraction.file_types import _content_type_without_charset
 from trawlr.extraction.html import _detect_language
 from trawlr.http import policy as http_policy
+from trawlr.http import public
 
 PdfReader = None
 def _clean_pdf_metadata_value(value) -> str | None:
@@ -42,27 +42,12 @@ def _build_pdf_metadata(reader, content: str) -> dict:
 
 async def _download_document_bytes(url: str, *, max_bytes: int) -> tuple[bytes, str | None, str]:
     """Fetch a bounded binary document into memory for local extraction."""
-    async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT, follow_redirects=True) as client:
-        async with client.stream("GET", url, headers=http_policy.identity_headers()) as resp:
-            resp.raise_for_status()
-            content_length = resp.headers.get("content-length")
-            if content_length is not None and int(content_length) > max_bytes:
-                raise ValueError(f"document is too large for local extraction ({content_length} bytes)")
-
-            chunks: list[bytes] = []
-            total = 0
-            async for chunk in resp.aiter_bytes(chunk_size=_DOWNLOAD_CHUNK_BYTES):
-                if not chunk:
-                    continue
-                total += len(chunk)
-                if total > max_bytes:
-                    raise ValueError(f"document is too large for local extraction (>{max_bytes} bytes)")
-                chunks.append(chunk)
-            return (
-                b"".join(chunks),
-                _content_type_without_charset(resp.headers.get("content-type")),
-                str(resp.url),
-            )
+    async with public.open_stream(
+        url, timeout=REQUEST_TIMEOUT, headers=http_policy.identity_headers(),
+    ) as (resp, final_url):
+        resp.raise_for_status()
+        data = await public.read_bounded(resp, max_bytes=max_bytes, chunk_size=_DOWNLOAD_CHUNK_BYTES)
+        return data, _content_type_without_charset(resp.headers.get("content-type")), final_url
 
 
 def _get_pdf_reader_cls():

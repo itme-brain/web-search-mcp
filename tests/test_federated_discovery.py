@@ -146,7 +146,6 @@ async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monke
     direct = StubProvider("direct", "docs.example.org")
     excluded = StubProvider("excluded", "other.example.org")
     monkeypatch.setattr(federation, "PROVIDERS", (direct, excluded))
-    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
     monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": "Solar evidence. " * 40}))
     async with Client(server.mcp) as client:
         response = await client.call_tool("search", {
@@ -175,7 +174,6 @@ async def test_strict_dates_exclude_unknown_news_and_keep_dated_sources(monkeypa
             ]
 
     monkeypatch.setattr(federation, "PROVIDERS", (News("news", "publisher.example"),))
-    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
     monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": None}))
     response = await search.search_impl("solar", time_range="week", num_results=1)
     assert [result["title"] for result in response["results"]] == ["Recent article"]
@@ -366,7 +364,6 @@ async def test_historical_headlines_fall_back_to_index_and_verify_publication_da
         federation.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
     )
     monkeypatch.setattr(federation, "PROVIDERS", (publications.PublisherFeed("https://publisher.example/rss"), publications.GDELT()))
-    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
     scrape = AsyncMock(side_effect=fetch_article)
     monkeypatch.setattr(search, "_scrape_cached", scrape)
 
@@ -389,7 +386,6 @@ async def test_temporal_search_works_outside_news_and_filters_before_ranking(mon
     ])
     monkeypatch.setattr(search.settings, "search_timezone", timezone.utc)
     monkeypatch.setattr(federation, "PROVIDERS", (provider,))
-    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
     monkeypatch.setattr(search, "_scrape_cached", AsyncMock(return_value={"content": None}))
 
     async with Client(server.mcp) as client:

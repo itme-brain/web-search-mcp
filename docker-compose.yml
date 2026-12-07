@@ -28,6 +28,8 @@ x-mcp-environment: &mcp-environment
   RERANK_BATCH_SIZE: ${RERANK_BATCH_SIZE:-16}
   RERANK_MAX_LENGTH: ${RERANK_MAX_LENGTH:-512}
   REQUEST_TIMEOUT: ${REQUEST_TIMEOUT:-30}
+  MAX_PDF_BYTES: ${MAX_PDF_BYTES:-26214400}
+  MAX_TEXT_BYTES: ${MAX_TEXT_BYTES:-10485760}
   MAX_RESULTS: ${MAX_RESULTS:-20}
   MAX_SCRAPE: ${MAX_SCRAPE:-10}
   MAX_CANDIDATES: ${MAX_CANDIDATES:-60}
@@ -50,7 +52,9 @@ services:
     container_name: trawlr
     restart: unless-stopped
     ports:
-      - "${MCP_HOST_PORT:-8002}:8000"
+      # Loopback by default: the MCP endpoint has no authentication. Set
+      # MCP_BIND_ADDRESS=0.0.0.0 only behind a firewall or reverse proxy.
+      - "${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_HOST_PORT:-8002}:8000"
     environment:
       <<: *mcp-environment
     healthcheck:

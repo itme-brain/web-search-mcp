@@ -36,8 +36,12 @@ http://localhost:8002/mcp
 
 ## Connect
 
-Use a URL reachable from the client backend. If the client runs in a container,
-use the MCP service's network address or a reverse proxy.
+Use a URL reachable from the client backend. The MCP endpoint has no
+authentication, so the host port listens on `127.0.0.1` only. If the client
+runs in a container, attach it to the `trawlr_default` network and use
+`http://trawlr:8000/mcp`, or put a reverse proxy in front. Set
+`MCP_BIND_ADDRESS=0.0.0.0` only when a firewall guards the port: Docker's
+published ports bypass host firewalls such as ufw.
 
 ### Open WebUI
 

@@ -66,13 +66,17 @@ async def test_extract_rejects_private_ip_urls():
 
 
 @pytest.mark.asyncio
-async def test_extract_rejects_hostnames_that_resolve_private():
-    fake_addrinfo = [(2, 1, 6, "", ("10.0.0.8", 0))]
-    with (
-        patch("trawlr.http.validators.socket.getaddrinfo", return_value=fake_addrinfo),
-        pytest.raises(ValueError, match="private or reserved target"),
-    ):
+async def test_extract_rejects_hostnames_that_resolve_private(fake_dns):
+    fake_dns["internal.example.test"] = "10.0.0.8"
+    with pytest.raises(ValueError, match="private or reserved target"):
         await server_module.extract_impl(urls=["http://internal.example.test/secret"])
+
+
+@pytest.mark.asyncio
+async def test_read_fails_closed_when_dns_lookup_fails(fake_dns):
+    fake_dns["unresolvable.example.test"] = OSError("lookup timed out")
+    with pytest.raises(ValueError, match="could not resolve host"):
+        await server_module.read_url_impl("https://unresolvable.example.test/page")
 
 
 @pytest.mark.asyncio

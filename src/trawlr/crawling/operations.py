@@ -18,6 +18,7 @@ from trawlr.config.settings import CRAWL4AI_API_TOKEN, CRAWL4AI_URL, REQUEST_TIM
 from trawlr.crawling import client as crawl
 from trawlr.extraction.html import _build_document_metadata, _extract_markdown
 from trawlr.extraction.blocks import block_diagnostic
+from trawlr.http import validators
 from trawlr.http.policy import retry_after_seconds
 
 log = logging.getLogger("trawlr")
@@ -234,12 +235,33 @@ async def _crawl_post(
     )
 
 
+def _unsafe_target(error: Exception) -> dict:
+    return {"content": None, "title": None, "metadata": {"diagnostic": "unsafe_target", "error": str(error)[:500]}}
+
+
 async def _scrape_impl(url: str) -> dict:
-    """Scrape a URL via Crawl4AI. Returns {content, title, metadata}."""
+    """Scrape a URL via Crawl4AI. Returns {content, title, metadata}.
+
+    Crawl4AI's browser resolves and follows redirects on its own, so the
+    target is checked before the request and every URL the browser reports
+    landing on is checked before any content is returned.
+    """
+    try:
+        await validators.ensure_public_url(url)
+    except ValueError as exc:
+        return _unsafe_target(exc)
     async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
         data = await _crawl_post(client, [url], priority=8)
 
         result = _extract_crawl_result(data)
+        for landed in {result.get("url"), result.get("redirected_url")} - {None, "", url}:
+            if not isinstance(landed, str):
+                continue
+            try:
+                await validators.ensure_public_url(landed)
+            except ValueError as exc:
+                log.warning("scrape redirect rejected url=%s landed=%s", url, landed)
+                return _unsafe_target(exc)
         failure = _crawl_failure_metadata(result)
         if failure:
             return {"content": None, "title": _extract_crawl_title(result), "metadata": failure}

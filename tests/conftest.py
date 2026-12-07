@@ -131,6 +131,58 @@ SCRAPE_CONTENT = {
 
 
 
+import httpx as _httpx  # noqa: E402
+
+_REAL_ASYNC_CLIENT = _httpx.AsyncClient
+PUBLIC_TEST_IP = "93.184.215.14"
+
+
+def mock_transport(handler):
+    """Patch the safe public fetcher to answer from `handler(request)`.
+
+    Requests arrive pinned to an IP; the original hostname is in the Host header.
+    """
+    from unittest.mock import patch
+    from trawlr.http import public
+
+    def client(**kwargs):
+        return _REAL_ASYNC_CLIENT(transport=_httpx.MockTransport(handler), **kwargs)
+
+    return patch.object(public, "_client", client)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_public_fetches():
+    """Unmocked safe-fetcher requests fail fast instead of reaching the network."""
+    def refuse(request):
+        raise _httpx.ConnectError("network disabled in tests", request=request)
+
+    with mock_transport(refuse):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def fake_dns(monkeypatch):
+    """Resolve every hostname to one public IP so tests never touch real DNS.
+
+    Tests override entries in the returned dict to simulate private answers
+    (map a host to an IP string) or lookup failures (map it to an OSError).
+    """
+    import socket
+    from trawlr.http import validators
+
+    answers: dict[str, object] = {}
+
+    async def resolve(host):
+        answer = answers.get(host, PUBLIC_TEST_IP)
+        if isinstance(answer, BaseException):
+            raise answer
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (answer, 0))]
+
+    monkeypatch.setattr(validators, "_getaddrinfo", resolve)
+    return answers
+
+
 @pytest_asyncio.fixture(autouse=True)
 async def _fake_valkey():
     """Swap the cache module's backing client with a fresh fakeredis

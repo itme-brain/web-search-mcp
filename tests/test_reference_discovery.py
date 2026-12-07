@@ -49,7 +49,6 @@ async def test_mcp_search_keeps_exact_docs_hits_and_reports_unverified_versions(
         b'<a href="/versions">v<span>19.3</span></a><a href="/reference/react/useEffect">useEffect</a>',
         "text/html", "https://react.dev/reference/react",
     )))
-    monkeypatch.setattr(search, "_validate_urls", lambda urls, **kwargs: urls)
     scrape = AsyncMock(return_value={"content": None})
     monkeypatch.setattr(search, "_scrape_cached", scrape)
 

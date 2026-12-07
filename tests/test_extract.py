@@ -1,11 +1,12 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 
 from trawlr.storage import cache as cache_module
 from trawlr.extraction.providers import wikimedia
-from tests.conftest import server_module
+from tests.conftest import mock_transport, server_module
 
 
 pytestmark = pytest.mark.usefixtures("legacy_discovery")
@@ -395,37 +396,10 @@ async def test_detect_file_type_sniffs_when_head_is_generic():
 
 @pytest.mark.asyncio
 async def test_sniff_content_type_bails_when_range_is_ignored():
-    class _FakeResponse:
-        status_code = 200
-        headers = {"content-length": "8192"}
+    def handler(request):
+        return httpx.Response(200, headers={"content-length": "8"}, content=b"%PDF-1.7")
 
-        def raise_for_status(self):
-            return None
-
-        async def aiter_bytes(self):
-            yield b"%PDF-1.7"
-
-    class _FakeStream:
-        async def __aenter__(self):
-            return _FakeResponse()
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-    class _FakeClient:
-        def __init__(self, *args, **kwargs):
-            pass
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, exc_type, exc, tb):
-            return False
-
-        def stream(self, *args, **kwargs):
-            return _FakeStream()
-
-    with patch("trawlr.extraction.documents.httpx.AsyncClient", _FakeClient):
+    with mock_transport(handler):
         assert await server_module._sniff_content_type("https://example.com/file.pdf") is None
 
 

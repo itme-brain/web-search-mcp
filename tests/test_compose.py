@@ -16,3 +16,9 @@ def test_default_mcp_services_start_without_searxng_or_model_sidecars():
     assert config["x-mcp-environment"]["SEARCH_MODE"] == "${SEARCH_MODE:-federated}"
     assert set(services["trawlr"]["depends_on"]) == {"crawl4ai", "valkey"}
 
+
+
+def test_mcp_port_binds_loopback_by_default():
+    ports = compose_config()["services"]["trawlr"]["ports"]
+    assert ports == ["${MCP_BIND_ADDRESS:-127.0.0.1}:${MCP_HOST_PORT:-8002}:8000"]
+

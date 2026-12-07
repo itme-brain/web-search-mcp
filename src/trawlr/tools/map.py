@@ -8,11 +8,12 @@ import uuid
 
 from trawlr import observability
 from trawlr.common import (
-    _domain_from_url, _normalize_glob_patterns, _normalize_url, _validate_positive_int, _validate_urls, _warning,
+    _domain_from_url, _normalize_glob_patterns, _normalize_url, _validate_positive_int, _warning,
 )
 from trawlr.config.settings import _MAX_MAP_URLS
 from trawlr.crawling.operations import _crawl_url_in_scope
 from trawlr.discovery import sites
+from trawlr.http import validators
 from trawlr.http.site import origin_of
 from trawlr.presentation import models
 
@@ -38,7 +39,7 @@ async def map_impl(
     observe: bool = True,
 ) -> dict:
     """Outline one site or subtree from public navigation and sitemaps."""
-    root_url = _validate_urls([url], maximum=1)[0]
+    root_url = (await validators.validate_public_urls([url], maximum=1))[0]
     request_id = uuid.uuid4().hex
     max_urls = _validate_positive_int("max_urls", max_urls, maximum=_MAX_MAP_URLS)
     include_patterns = _normalize_glob_patterns(include_patterns, field_name="include_patterns")

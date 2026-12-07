@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import httpx
 from lxml import etree, html
 
+from trawlr import __version__
 from trawlr.config.freshness import DateWindow, normalized_source_date
 from trawlr.config.settings import settings
 from trawlr.extraction.blocks import block_diagnostic
@@ -227,7 +228,7 @@ class Provider:
     ):
         contact = settings.search_contact.strip() or _PROJECT_URL
         request_headers = {
-            "User-Agent": f"trawlr/0.8 ({contact})",
+            "User-Agent": f"trawlr/{__version__} ({contact})",
             "Accept": "application/json" if response_type == "json" else "application/xml, text/xml, */*;q=0.1",
             **(headers or {}),
         }

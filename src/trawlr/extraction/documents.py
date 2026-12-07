@@ -6,59 +6,51 @@ import httpx
 import magic
 
 from trawlr.common import _chunk_text, _normalize_url
-from trawlr.config.settings import _CHUNK_GAP, _MAX_EXTRACT_CONTENT_CHARS, _SNIFF_MAX_BYTES, _HTTP_TIMEOUT, REQUEST_TIMEOUT
+from trawlr.config.settings import (
+    _CHUNK_GAP, _MAX_EXTRACT_CONTENT_CHARS, _SNIFF_MAX_BYTES, _HTTP_TIMEOUT, MAX_TEXT_BYTES, REQUEST_TIMEOUT,
+)
 from trawlr.crawling.operations import _scrape
 from trawlr.extraction.file_types import _content_type_without_charset, _guess_file_type
 from trawlr.extraction.pdf import _extract_pdf_document
 from trawlr.extraction.providers import wikimedia
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.http import policy as http_policy
+from trawlr.http import public
 from trawlr.storage.cache import KVCache
 from trawlr.storage.pages import _page_entry, _page_get, _page_set
 async def _head_content_type(url: str) -> str | None:
     try:
-        async with httpx.AsyncClient(
-            timeout=_HTTP_TIMEOUT,
-            follow_redirects=True,
+        async with public.open_stream(
+            url, method="HEAD", timeout=_HTTP_TIMEOUT,
             headers=http_policy.browser_compatible_headers(),
-        ) as client:
-            resp = await client.head(url)
+        ) as (resp, _final_url):
             resp.raise_for_status()
             return resp.headers.get("content-type")
-    except httpx.HTTPError:
+    except (httpx.HTTPError, ValueError):
+        # An unsafe hop is rejected again by the extractor that fetches the body.
         return None
 
 
 async def _sniff_content_type(url: str) -> str | None:
     try:
-        async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT, follow_redirects=True) as client:
-            async with client.stream(
-                "GET",
-                url,
-                headers={
-                    **http_policy.identity_headers(),
-                    "Range": f"bytes=0-{_SNIFF_MAX_BYTES - 1}",
-                },
-            ) as resp:
-                resp.raise_for_status()
-                if resp.status_code != httpx.codes.PARTIAL_CONTENT:
-                    return None
-                length = resp.headers.get("content-length")
-                if length is not None and int(length) > _SNIFF_MAX_BYTES:
-                    return None
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in resp.aiter_bytes():
-                    if not chunk:
-                        continue
-                    total += len(chunk)
-                    if total > _SNIFF_MAX_BYTES:
-                        return None
-                    chunks.append(chunk)
-            if not chunks:
+        async with public.open_stream(
+            url, timeout=_HTTP_TIMEOUT,
+            headers={
+                **http_policy.identity_headers(),
+                "Range": f"bytes=0-{_SNIFF_MAX_BYTES - 1}",
+            },
+        ) as (resp, _final_url):
+            resp.raise_for_status()
+            if resp.status_code != httpx.codes.PARTIAL_CONTENT:
                 return None
-            detected = magic.from_buffer(b"".join(chunks), mime=True)
-            return _content_type_without_charset(detected)
+            try:
+                data = await public.read_bounded(resp, max_bytes=_SNIFF_MAX_BYTES)
+            except public.ResponseTooLarge:
+                return None
+        if not data:
+            return None
+        detected = magic.from_buffer(data, mime=True)
+        return _content_type_without_charset(detected)
     except (httpx.HTTPError, OSError, ValueError):
         return None
 
@@ -126,13 +118,14 @@ async def _extract_web_document(url: str) -> dict:
 
 
 async def _extract_text_document(url: str, file_type: str) -> dict:
-    async with httpx.AsyncClient(
-        timeout=REQUEST_TIMEOUT,
-        follow_redirects=True,
+    async with public.open_stream(
+        url, timeout=REQUEST_TIMEOUT,
         headers=http_policy.browser_compatible_headers(accept="text/plain,text/*;q=0.9,*/*;q=0.5"),
-    ) as client:
-        resp = await client.get(url)
+    ) as (resp, _final_url):
         resp.raise_for_status()
+        body = await public.read_bounded(resp, max_bytes=MAX_TEXT_BYTES)
+        # `body` is already content-decoded; apply only the declared charset.
+        text = body.decode(resp.encoding or "utf-8", errors="replace")
         return {
             "status": "ok",
             "url": url,
@@ -141,9 +134,9 @@ async def _extract_text_document(url: str, file_type: str) -> dict:
             or "text/plain",
             "file_type": file_type,
             "title": None,
-            "content": resp.text,
-            "total_chars": len(resp.text),
-            "metadata": {"word_count": len(resp.text.split())} if resp.text else {},
+            "content": text,
+            "total_chars": len(text),
+            "metadata": {"word_count": len(text.split())} if text else {},
         }
 
 async def _prepare_document_content(

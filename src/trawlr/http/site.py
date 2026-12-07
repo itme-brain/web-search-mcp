@@ -12,6 +12,7 @@ from weakref import WeakValueDictionary
 
 import httpx
 
+from trawlr import __version__
 from trawlr.config.settings import settings
 from trawlr.http.policy import retry_after_seconds
 from trawlr.http.validators import is_blocked_ip
@@ -91,7 +92,7 @@ async def fetch(
             async with client.stream(
                 "GET", pinned, extensions={"sni_hostname": server_name},
                 headers={
-                    "Host": authority, "User-Agent": f"{AGENT}/0.8 ({contact})", "Accept": accept,
+                    "Host": authority, "User-Agent": f"{AGENT}/{__version__} ({contact})", "Accept": accept,
                 },
             ) as response:
                 if response.is_redirect:

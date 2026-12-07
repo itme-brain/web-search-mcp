@@ -6,7 +6,8 @@ import time
 import uuid
 
 from trawlr.storage import cache as cache_module
-from trawlr.common import _domain_from_url, _validate_urls
+from trawlr.common import _domain_from_url
+from trawlr.http import validators
 from trawlr.extraction import documents as document_extractors
 from trawlr.presentation import models
 from trawlr import observability
@@ -32,7 +33,7 @@ async def extract_impl(
     `chunk_ids` selects specific portions for internal callers. MCP URL reads
     use full-document mode.
     """
-    urls = _validate_urls(urls, maximum=_MAX_EXTRACT_URLS)
+    urls = await validators.validate_public_urls(urls, maximum=_MAX_EXTRACT_URLS)
     request_id = uuid.uuid4().hex
     if chunk_ids is not None and any(i < 0 for i in chunk_ids):
         raise ValueError("chunk_ids entries must be >= 0")

@@ -15,7 +15,7 @@ from starlette.responses import JSONResponse, PlainTextResponse
 
 from trawlr.http import policy as http_policy
 from trawlr.storage import cache
-from trawlr import observability
+from trawlr import __version__, observability
 from trawlr.discovery.federation import provider_health
 from trawlr.storage import semantic
 from trawlr.config.settings import (
@@ -39,7 +39,7 @@ from trawlr.tools.evidence import read_evidence_impl, read_url_impl
 from trawlr.storage import evidence as evidence_store
 
 
-mcp = FastMCP("trawlr", version="0.9.0", strict_input_validation=True)
+mcp = FastMCP("trawlr", version=__version__, strict_input_validation=True)
 
 Query = Annotated[str, Field(min_length=1, max_length=1000)]
 Url = Annotated[str, Field(min_length=8, max_length=4096, pattern=r"^https?://")]

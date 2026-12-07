@@ -4,7 +4,8 @@ import asyncio
 import time
 
 from trawlr import observability
-from trawlr.common import _chunk_text, _validate_urls
+from trawlr.common import _chunk_text
+from trawlr.http import validators
 from trawlr.extraction import documents
 from trawlr.presentation import models
 from trawlr.storage import cache
@@ -30,7 +31,7 @@ async def read_url_impl(url: str, *, chunk_start: int | None = None) -> dict:
     """Open a URL and return the first window of its cached document snapshot."""
     if chunk_start is not None and chunk_start < 0:
         raise ValueError("chunk_start must be non-negative")
-    url = _validate_urls([url], maximum=1)[0]
+    url = (await validators.validate_public_urls([url], maximum=1))[0]
     started = time.monotonic()
     document = await documents.fetch_document(url, cache.page_cache)
     if document["status"] == "ok":

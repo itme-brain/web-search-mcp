@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     max_scrape: int = 5
     max_candidates: int = 60
     max_pdf_bytes: int = 25 * 1024 * 1024
+    max_text_bytes: int = 10 * 1024 * 1024
 
 
 settings = Settings()
@@ -48,6 +49,7 @@ MAX_RESULTS = settings.max_results
 MAX_SCRAPE = settings.max_scrape
 MAX_CANDIDATES = settings.max_candidates
 MAX_PDF_BYTES = settings.max_pdf_bytes
+MAX_TEXT_BYTES = settings.max_text_bytes
 
 _HTTP_TIMEOUT = max(REQUEST_TIMEOUT // 2, 10)
 _MAX_CONTENT_CHARS = 20000

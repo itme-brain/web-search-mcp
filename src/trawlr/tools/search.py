@@ -32,7 +32,6 @@ from trawlr.common import (
     _normalize_url,
     _validate_positive_int,
     _validate_query,
-    _validate_urls,
     _warning,
 )
 from trawlr.presentation import models
@@ -47,6 +46,7 @@ from trawlr.config import freshness as freshness_config
 from trawlr.storage import semantic
 from trawlr.storage import evidence as evidence_store
 from trawlr import observability
+from trawlr.http import validators
 from trawlr.ranking import source_quality
 from trawlr.config.settings import (
     MAX_RESULTS,
@@ -300,7 +300,7 @@ async def _scrape_search_entries(
             if provider:
                 try:
                     async with asyncio.timeout(1):
-                        await asyncio.to_thread(_validate_urls, [result["url"]], maximum=1)
+                        await validators.ensure_public_url(result["url"])
                 except (ValueError, TimeoutError):
                     return {"content": None, "metadata": {"diagnostic": "unsafe_or_unresolved_url"}}
             if provider in _SITE_PROVIDERS:
