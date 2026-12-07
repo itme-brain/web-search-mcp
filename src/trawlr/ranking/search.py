@@ -7,6 +7,7 @@ from trawlr.common import diversify_ranked_entries, make_warning
 from trawlr.config.settings import MIN_RELEVANCE_SCORE
 from trawlr.discovery import references
 from trawlr.extraction import text_utils
+from trawlr.http import urls
 from trawlr.ranking import evidence
 from trawlr.ranking import intent as intent_module
 from trawlr.ranking import service as ranking_service
@@ -14,6 +15,22 @@ from trawlr.ranking import source_quality
 from trawlr.ranking.service import RERANK_NAME
 
 log = logging.getLogger("trawlr")
+
+
+async def has_candidate_coverage(
+    query: str, results: list[dict], *, minimum: int, domain_limit: int,
+) -> bool:
+    """Check whether relevant snippets cover the requested count and domains."""
+    if len(results) < minimum:
+        return False
+    documents = ["\n".join((result.get("title", ""), result.get("content", ""))) for result in results]
+    try:
+        scores = await ranking_service.rerank_scored(query, documents)
+    except Exception:
+        return False
+    relevant = [results[index] for index, score in scores if score >= MIN_RELEVANCE_SCORE]
+    domains = {urls.domain_from_url(result.get("url", "")) for result in relevant}
+    return len(relevant) >= minimum and len(domains) >= domain_limit
 
 
 async def rank_candidates(

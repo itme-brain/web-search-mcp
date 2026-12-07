@@ -261,7 +261,6 @@ async def search(
         query=query,
         num_results=min(10, MAX_RESULTS),
         max_passages=1,
-        scrape_limit=3,
         include_domains=include_domains,
         exclude_domains=exclude_domains,
     )

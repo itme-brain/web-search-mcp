@@ -12,10 +12,30 @@ from trawlr.ranking.service import RERANK_NAME
 from trawlr.storage import cache as cache_module
 
 
+def discovery_entries(results: list[dict]) -> list[dict]:
+    entries = []
+    for result in results:
+        metadata = {}
+        if date := freshness_config.normalized_source_date(result.get("publishedDate") or result.get("published_date")):
+            metadata["date"] = date
+        if version := result.get("reference_version"):
+            metadata["reference_version"] = version
+        entries.append({
+            "title": result.get("title") or result.get("url", ""),
+            "url": result.get("url", ""),
+            "content": result.get("content") or "",
+            "scraped": False,
+            "metadata": metadata,
+            **({"reference_match": result["reference_match"]} if "reference_match" in result else {}),
+            **({"provider": result["provider"]} if result.get("provider") else {}),
+        })
+    return entries
+
+
 def empty_response(
     *, request_id: str, query: str, window: freshness_config.DateWindow | None,
     include_domains: list[str] | None, exclude_domains: list[str] | None,
-    num_results: int, scrape_budget: int, max_passages: int,
+    num_results: int, max_passages: int,
     max_chars_per_result: int, search_queries: list[str],
     source_types: list[str] | None, degraded: bool, warnings: list[dict],
     timings_ms: dict, started: float, intent_name: str,
@@ -35,7 +55,7 @@ def empty_response(
             "next_actions": ["No results found; broaden the query or remove filters."],
             "num_results_requested": num_results,
             "num_results_returned": 0,
-            "scrape_top": scrape_budget,
+            "scrape_top": 0,
             "max_passages": max_passages,
             "max_chars_per_result": max_chars_per_result,
             "search_queries": search_queries,

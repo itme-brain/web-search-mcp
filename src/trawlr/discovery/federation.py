@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import json
 import re
+from contextlib import suppress
 from dataclasses import replace
 from datetime import datetime, timezone
 
@@ -19,6 +20,8 @@ from trawlr.config.settings import settings
 from trawlr.discovery import catalogs, community, government, publications, references, security
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest, public_url
 from trawlr.discovery.sites import SiteDirectory
+from trawlr.discovery.yacy import YaCy
+from trawlr.ranking.search import has_candidate_coverage
 from trawlr.ranking import source_quality
 from trawlr.discovery import searxng
 from trawlr.storage.cache import discovery_cache
@@ -76,13 +79,17 @@ def _configured_providers() -> tuple[Provider, ...]:
 
 PROVIDERS = _configured_providers()
 FALLBACK = SearXNG()
+YACY = YaCy(settings.yacy_url) if settings.yacy_url else None
 
 
 def provider_health() -> dict:
     active = PROVIDERS if settings.search_mode == "federated" else ()
     providers = {provider.name: provider.health() for provider in active}
-    if settings.enable_searxng_fallback and settings.search_mode == "federated":
-        providers[FALLBACK.name] = FALLBACK.health()
+    if settings.search_mode == "federated":
+        if YACY:
+            providers[YACY.name] = YACY.health()
+        if settings.enable_searxng_fallback:
+            providers[FALLBACK.name] = FALLBACK.health()
     return providers
 
 
@@ -199,10 +206,7 @@ async def collect(
         date_window=date_window,
     )
     ordered = _routes(request, categories, include=include_domains, exclude=exclude_domains)
-    historical_index = None
     if headlines:
-        if date_window and date_window.includes_older_dates(now):
-            historical_index = next((provider for provider in ordered if isinstance(provider, publications.GDELT)), None)
         ordered = [provider for provider in ordered if provider.supports_headlines]
     groups: list[list[dict]] = []
     steps: list[dict] = []
@@ -237,10 +241,26 @@ async def collect(
     primary_count = 5 if headlines else 3
     results = await run_batch(ordered[:primary_count], request)
     secondary = ordered[primary_count:primary_count + 2]
-    if historical_index:
-        secondary = [historical_index]
     if secondary and underfilled(results) and clock() < deadline:
         results = await run_batch(secondary, request)
+
+    if (
+        YACY and not include_domains and not date_window and not headlines
+        and (not source_types or "web" in source_types) and clock() < deadline
+    ):
+        exact_reference = any(
+            references.strong_match(result) and not result.get("reference_version", "").endswith(" unverified")
+            for result in results
+        )
+        if not exact_reference:
+            broad = intent in {"general_web_research", "comparison", "product_research"}
+            with suppress(TimeoutError):
+                async with asyncio.timeout_at(deadline):
+                    sufficient = await has_candidate_coverage(
+                        query, results, minimum=requested, domain_limit=min(2, requested) if broad else 1,
+                    )
+                if not sufficient and clock() < deadline:
+                    results = await run_batch([YACY], request)
 
     if settings.enable_searxng_fallback and underfilled(results) and clock() < deadline:
         engines = routing.fallback_engines(intent, categories[0], dated=bool(cutoff))

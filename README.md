@@ -4,7 +4,7 @@ Self-hosted MCP web retrieval for local and hosted LLM agents. Discovery queries
 
 What it does:
 
-- web search with compact evidence and citations
+- web search with ranked links and source snippets
 - stable document/chunk handles for targeted follow-up reads
 - full-page document extraction for known URLs
 - bounded site outlines
@@ -80,7 +80,7 @@ Add this to your Pi MCP server config:
 
 | Tool | Use it for |
 |---|---|
-| `search(query)` | Find up to ten sources, with short passages for the first three when available and snippets for the rest. |
+| `search(query)` | Find up to ten sources with short previews. Use `read` to open a result URL. |
 | `map(url)` | See up to 25 pages in a site tree built from navigation and sitemaps. |
 | `read(target)` | Open a URL or expand an evidence reference. |
 
@@ -103,7 +103,6 @@ Core defaults:
 ```dotenv
 MCP_HOST_PORT=8002
 REQUEST_TIMEOUT=30
-MAX_SCRAPE=10
 
 RERANK_BACKEND=flashrank
 RERANK_MODEL=ms-marco-MiniLM-L-12-v2
@@ -155,9 +154,22 @@ and a rolling 24-hour window by default. Put dates in the query, such as
 [Data.gov API keys](https://resources.data.gov/catalog-api/)
 [api.data.gov keys](https://api.data.gov/signup/)
 
-The default stack runs MCP, Valkey, and Crawl4AI. Direct-source coverage depends
-on the source catalogs. For arbitrary websites you can opt into a local
-SearXNG fallback, which runs when the matching direct sources underfill:
+The default stack runs MCP, Valkey, and Crawl4AI. For open-web discovery,
+you can run a local YaCy peer and search its shared peer-to-peer index.
+
+```sh
+COMPOSE_PROFILES=yacy YACY_URL=http://yacy:8090 just up
+```
+
+YaCy can fill gaps after direct discovery for searches without a required domain
+or date range. A strong documentation match or enough relevant direct results
+can satisfy the query before YaCy is contacted. Global searches contact other
+YaCy peers. The bundled peer listens on the Compose network and needs time to
+connect on first startup. To use an existing peer, set `YACY_URL` to its base URL
+as seen from `trawlr`.
+
+SearXNG is also available when direct providers and any configured YaCy peer
+leave room for more results within the discovery deadline.
 
 ```sh
 COMPOSE_PROFILES=searxng ENABLE_SEARXNG_FALLBACK=1 just up
@@ -182,7 +194,7 @@ nix develop --command just smoke --url http://localhost:8002/mcp
 
 ```
 Dockerfile                          MCP server image
-docker-compose.yml                  MCP + Crawl4AI + Valkey, optional SearXNG
+docker-compose.yml                  MCP + Crawl4AI + Valkey, optional YaCy and SearXNG
 env.sample                          default environment variables
 flake.nix                           Nix devshell + deploy/teardown
 justfile                            task runner recipes
@@ -195,7 +207,7 @@ src/
     http/                           request policy, URL utilities, target validators, safe public fetching
     storage/                        Valkey cache, durable evidence, semantic index, retrieval memory
     extraction/                     HTML/text/PDF extraction and provider adapters
-    crawling/                       Crawl4AI client, result parsing, search page fetching
+    crawling/                       Crawl4AI client and result parsing for page reads
     ranking/                        intent, reranker lifecycle, candidate/passage ranking, source quality
     discovery/                      direct source adapters, federated routing, SearXNG
     presentation/                   Pydantic models, search response shaping, markdown formatters

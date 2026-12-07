@@ -1,4 +1,4 @@
-"""Retrieval memory: reuse earlier evidence in searches and record new results."""
+"""Reuse previously read pages and track which search results were shown."""
 
 import asyncio
 from collections import defaultdict
@@ -106,25 +106,21 @@ async def merge_entries(
     return added
 
 
-async def persist_results(
-    structured_results: list[dict], normalized_urls: list[str], entries: list[dict], *, index_semantic: bool = True,
+async def mark_seen(normalized_urls: list[str]) -> None:
+    await asyncio.gather(*(cache_module.seen_urls.set(url, 1) for url in normalized_urls))
+
+
+async def remember_document(
+    *, url: str, title: str | None, content: str, metadata: dict | None,
 ) -> None:
-    if not normalized_urls:
+    if not content:
         return
-    writes = [cache_module.seen_urls.set(url, 1) for url in normalized_urls]
-    entries_by_url = {
-        url_utils.normalize_url(entry.get("url", "")): entry for entry in entries
-    }
-    for result in structured_results:
-        entry = entries_by_url.get(url_utils.normalize_url(result["url"]), {})
-        content = entry.get("full_content") or entry.get("content")
-        if result.get("scraped") and content:
-            metadata = entry.get("metadata") or result.get("metadata") or {}
-            writes.append(cache_module.page_memory_cache.set(url_utils.normalize_url(result["url"]), {
-                "url": result["url"], "title": result["title"], "domain": result["domain"],
-                "source_type": result.get("source_type"), "content": content,
-                "metadata": metadata, "updated_at": int(time.time()),
-            }))
-            if index_semantic:
-                writes.append(semantic.index_page(result["url"], result["title"], content, metadata))
-    await asyncio.gather(*writes)
+    title = title or url
+    await asyncio.gather(
+        cache_module.page_memory_cache.set(url_utils.normalize_url(url), {
+            "url": url, "title": title, "domain": url_utils.domain_from_url(url),
+            "source_type": source_quality.source_type(url), "content": content,
+            "metadata": metadata or {}, "updated_at": int(time.time()),
+        }),
+        semantic.index_page(url, title, content, metadata),
+    )

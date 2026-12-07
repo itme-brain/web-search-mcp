@@ -85,17 +85,10 @@ def patched_backends():
 
 
 @pytest.mark.asyncio
-async def test_repeat_query_skips_searxng_and_scrape(patched_backends):
-    """Same query twice: SearXNG and scrape both cached, rerank runs fresh.
-
-    The old query_cache memoized the full response; we now cache at two
-    layers (SearXNG results + page contents) so the expensive upstream
-    calls are skipped but rerank runs against the cached chunks each
-    time. Response content should match even though timings differ.
-    """
+async def test_repeat_query_reuses_discovery_and_reranks(patched_backends):
+    """A repeated query reranks cached snippets without opening a result URL."""
     r1 = await search_tool.search_impl("test query", num_results=3)
     patched_backends["search"].reset_mock()
-    patched_backends["scrape"].reset_mock()
     patched_backends["rerank"].reset_mock()
     r2 = await search_tool.search_impl("test query", num_results=3)
 
@@ -225,47 +218,13 @@ async def test_query_cache_miss_on_different_query_triggers_fresh_pipeline():
         await search_tool.search_impl("test query", num_results=3)
 
         search_mock.reset_mock()
-        scrape_mock.reset_mock()
         rerank_mock.reset_mock()
 
         await search_tool.search_impl("different query", num_results=3)
 
     assert search_mock.call_count == 2
-    assert scrape_mock.call_count == 3
+    scrape_mock.assert_not_awaited()
     assert rerank_mock.call_count == 2
-
-
-@pytest.mark.asyncio
-async def test_scrape_cache_reuse_skips_already_scraped_urls():
-    search_call_count = 0
-
-    async def _search_side_effect(query, **kwargs):
-        nonlocal search_call_count
-        search_call_count += 1
-        if search_call_count == 1:
-            return make_search_results(URLS_A)
-        return make_search_results(URLS_B)
-
-    search_mock = AsyncMock(side_effect=_search_side_effect)
-    scrape_mock = _make_scrape_mock()
-    rerank_mock = AsyncMock(side_effect=_identity_rerank)
-
-    with (
-        patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
-        patch(PATCH_RERANK, rerank_mock),
-    ):
-        await search_tool.search_impl("query alpha", num_results=3)
-        assert scrape_mock.call_count == 3
-
-        scrape_mock.reset_mock()
-
-        await search_tool.search_impl("query beta", num_results=3)
-
-    scrape_urls_second = [call.args[0] for call in scrape_mock.call_args_list]
-    assert "https://example.com/a2" not in scrape_urls_second
-    assert "https://example.com/b1" in scrape_urls_second
-    assert "https://example.com/b2" in scrape_urls_second
 
 
 @pytest.mark.asyncio
@@ -297,36 +256,6 @@ async def test_seen_recently_urls_annotated_in_subsequent_results():
     assert seen_flags["https://example.com/a2"] is True
     assert seen_flags["https://example.com/b1"] is False
     assert seen_flags["https://example.com/b2"] is False
-
-
-@pytest.mark.asyncio
-async def test_none_scrape_result_cached_so_broken_url_not_retried():
-    content_with_failure = dict(SCRAPE_CONTENT_EXTENDED)
-    content_with_failure["https://example.com/a2"] = None
-
-    search_mock = AsyncMock(return_value=make_search_results(URLS_A))
-    scrape_mock = _make_scrape_mock(content_with_failure)
-    rerank_mock = AsyncMock(side_effect=_identity_rerank)
-
-    with (
-        patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
-        patch(PATCH_RERANK, rerank_mock),
-    ):
-        await search_tool.search_impl("fail test", num_results=3)
-        assert scrape_mock.call_count == 3
-
-        scrape_mock.reset_mock()
-
-        search_mock.return_value = make_search_results(
-            ["https://example.com/a2", "https://example.com/new1"], prefix="Retry"
-        )
-
-        await search_tool.search_impl("retry test", num_results=2)
-
-    scrape_urls = [call.args[0] for call in scrape_mock.call_args_list]
-    assert "https://example.com/a2" not in scrape_urls
-    assert "https://example.com/new1" in scrape_urls
 
 
 @pytest.mark.asyncio
@@ -432,7 +361,7 @@ async def test_exclude_domains_filters_results():
 
 
 @pytest.mark.asyncio
-async def test_scrape_top_is_auto_bounded_by_num_results():
+async def test_legacy_search_scrape_limit_does_not_open_pages():
     search_mock = AsyncMock(return_value=make_search_results(URLS_A))
     scrape_mock = _make_scrape_mock()
     rerank_mock = AsyncMock(side_effect=_identity_rerank)
@@ -443,10 +372,12 @@ async def test_scrape_top_is_auto_bounded_by_num_results():
         patch(PATCH_RERANK, rerank_mock),
     ):
         payload = await search_tool.search_impl(
-            "bounded", num_results=2,
+            "bounded", num_results=2, scrape_limit=2,
         )
 
-    assert payload["meta"]["scrape_top"] == 2
+    assert len(payload["results"]) == 2
+    assert payload["meta"]["scrape_top"] == 0
+    scrape_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -140,39 +140,41 @@ async def test_mcp_resource_template_reads_persisted_document():
 
 
 @pytest.mark.asyncio
-async def test_search_returns_document_and_chunk_resource_links():
+async def test_search_defers_page_fetch_and_resource_handles_to_read():
+    url = "https://example.com/page"
     search_response = {
-        "results": [{"title": "Page", "url": "https://example.com/page", "content": "snippet"}],
+        "results": [{"title": "Page", "url": url, "content": "Search provider preview."}],
         "unresponsive_engines": [],
     }
-    scrape_response = {
+    document = {
+        "status": "ok", "url": url, "cached": False,
         "title": "Page",
-        "content": (
-            "Full page evidence contains enough distinct words for the speculative cache admission policy "
-            "and ranking pipeline while preserving a useful complete document for targeted expansion later."
-        ),
+        "content": "Full page evidence obtained by reading the result URL.",
         "metadata": {},
     }
+    open_page = AsyncMock(return_value=document)
 
     def rank_in_order(_query, documents):
         return [(idx, 0.9) for idx in range(len(documents))]
 
     with (
         patch("trawlr.discovery.searxng.search", AsyncMock(return_value=search_response)),
-        patch("trawlr.storage.pages.scrape_page", AsyncMock(return_value=scrape_response)),
+        patch("trawlr.extraction.documents.fetch_document", open_page),
         patch("trawlr.ranking.service.rerank_scored", AsyncMock(side_effect=rank_in_order)),
     ):
         async with Client(server_app) as client:
-            result = await client.call_tool_mcp("search", {"query": "page evidence"})
+            found = await client.call_tool_mcp("search", {"query": "page evidence"})
+            result = found.structured_content["results"][0]
+            open_page.assert_not_awaited()
+            assert found.structured_content["meta"]["scrape_top"] == 0
+            assert result["scraped"] is False
+            assert "resource_uri" not in result
+            assert "Search provider preview." in found.content[0].text
 
-    structured = result.structured_content["results"][0]
-    assert structured["document_id"]
-    assert structured["resource_uri"].startswith("trawlr://documents/")
-    assert structured["passages"][0]["chunk_id"]
-    links = {
-        str(item.uri)
-        for item in result.content
-        if getattr(item, "type", None) == "resource_link"
-    }
-    assert structured["resource_uri"] in links
-    assert structured["passages"][0]["resource_uri"] in links
+            opened = await client.call_tool_mcp("read", {"target": result["url"]})
+            read_result = opened.structured_content
+            chunk = await client.call_tool("read", {"target": read_result["chunk_resource_uris"][0]})
+
+    open_page.assert_awaited_once()
+    assert read_result["resource_uri"].startswith("trawlr://documents/")
+    assert chunk.structured_content["content"] == document["content"]

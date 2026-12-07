@@ -69,12 +69,12 @@ async def test_mcp_search_keeps_exact_docs_hits_and_reports_unverified_versions(
             assert [row["url"] for row in results] == [
                 "https://react.dev/reference/react/useEffect", "https://en.wikipedia.org/wiki/React_(software)",
             ]
-            assert reply.structured_content["meta"]["scrape_top"] == 1
+            assert reply.structured_content["meta"]["scrape_top"] == 0
         assert results[0]["metadata"]["reference_version"] == "Requested version 18 unverified"
         reply = await client.call_tool("search", {"query": "React 19 useEffect cleanup"})
         assert reply.structured_content["results"][0]["metadata"]["reference_version"] == "19.3"
     memory.assert_not_called()
-    assert {call.args[0] for call in scrape.await_args_list} == {"https://react.dev/reference/react/useEffect"}
+    scrape.assert_not_awaited()
 
 
 async def test_qualified_python_symbol_uses_requested_minor_version(monkeypatch):

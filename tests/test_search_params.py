@@ -159,67 +159,20 @@ async def test_unresponsive_engines_emitted_as_warnings():
 
 
 @pytest.mark.asyncio
-async def test_search_separates_reranked_chunks_with_ellipsis_gap():
-    """Top-K chunks from different parts of a page must be marked as
-    discontinuous so the LLM doesn't read them as continuous prose."""
-    page_with_two_distinct_paragraphs = (
-        "Paragraph one covers rockets and launch pads and mission control.\n\n"
-        "Completely unrelated paragraph about database indexes and write "
-        "amplification and cache invalidation strategies."
-    )
-    search_mock = AsyncMock(return_value=make_search_results(URLS_A[:1]))
-    scrape_mock = AsyncMock(return_value={
-        "content": page_with_two_distinct_paragraphs,
-        "title": "Mixed",
-        "screenshot": None,
-    })
-    # Rerank returns both chunks with equal scores so both are kept.
-    def rerank_both(_q, docs):
-        return [(i, 1.0) for i in range(len(docs))]
-    rerank_mock = AsyncMock(side_effect=rerank_both)
-
-    with (
-        patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
-        patch(PATCH_RERANK, rerank_mock),
-    ):
-        payload = await search_tool.search_impl(query="anything", num_results=1)
-
-    content = "\n\n[…]\n\n".join(
-        passage["text"] for passage in payload["results"][0]["passages"]
-    )
-    # When 2+ chunks are kept, they should be separated by the gap marker.
-    assert "[…]" in content, f"expected ellipsis gap in content:\n{content}"
-
-
-@pytest.mark.asyncio
-async def test_search_surfaces_metadata_on_result():
-    search_mock = AsyncMock(return_value=make_search_results(URLS_A[:1]))
-    scrape_mock = AsyncMock(return_value={
-        "content": "Body content covering the query topic in enough depth to matter.",
-        "title": "Result 1",
-        "metadata": {
-            "author": "Jane Doe",
-            "date": "2024-03-15",
-            "site_name": "Example Blog",
-            "word_count": 11,
-        },
-    })
+async def test_search_surfaces_provider_publication_date():
+    results = make_search_results(URLS_A[:1])
+    results["results"][0]["publishedDate"] = "2024-03-15"
+    search_mock = AsyncMock(return_value=results)
     rerank_mock = AsyncMock(side_effect=_identity_rerank)
 
     with (
         patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
         payload = await search_tool.search_impl(query="topic", num_results=1)
 
-    assert payload["results"][0]["metadata"] == {
-        "author": "Jane Doe",
-        "date": "2024-03-15",
-        "site_name": "Example Blog",
-        "word_count": 11,
-    }
+    assert payload["results"][0]["latest_date"] == "2024-03-15"
+    assert payload["results"][0]["metadata"] == {"date": "2024-03-15"}
 
 
 @pytest.mark.asyncio

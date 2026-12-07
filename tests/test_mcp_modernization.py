@@ -43,7 +43,7 @@ async def test_mcp_search_returns_one_page_with_brief_tail(monkeypatch):
         response = await client.call_tool_mcp("search", {"query": "topic"})
 
     assert search_impl.call_args.kwargs["num_results"] == 10
-    assert search_impl.call_args.kwargs["scrape_limit"] == 3
+    assert "scrape_limit" not in search_impl.call_args.kwargs
     page = response.structured_content["results"]
     assert len(page) == 10
     assert all(len(item["passages"]) == 1 and len(item["passages"][0]["text"]) <= 700 for item in page[:3])

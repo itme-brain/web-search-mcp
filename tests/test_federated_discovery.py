@@ -10,8 +10,9 @@ import pytest
 from fastmcp import Client
 
 from trawlr import server
-from trawlr.discovery import catalogs, federation, publications
+from trawlr.discovery import catalogs, federation, publications, references
 from trawlr.discovery.provider import Provider, ProviderError, SearchRequest
+from trawlr.discovery.yacy import YaCy
 from trawlr.tools import search
 from trawlr.ranking import service as ranking_service
 from trawlr.storage import pages
@@ -135,6 +136,7 @@ async def test_only_opt_in_underfilled_queries_use_searxng(monkeypatch):
     fallback = StubProvider("searxng", "fallback.example")
     monkeypatch.setattr(federation, "PROVIDERS", (direct,))
     monkeypatch.setattr(federation, "FALLBACK", fallback)
+    monkeypatch.setattr(federation, "YACY", None)
     assert len((await collect(requested=2))[0]) == 1
     assert fallback.calls == 0
 
@@ -145,11 +147,80 @@ async def test_only_opt_in_underfilled_queries_use_searxng(monkeypatch):
     assert fallback.calls == 1
 
 
-async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monkeypatch):
+@pytest.mark.parametrize(("score", "providers"), [(0.9, ["direct"]), (0.001, ["direct", "yacy"])])
+async def test_yacy_checks_direct_relevance_before_discovery(monkeypatch, score, providers):
+    direct = StubProvider("direct", "direct.example")
+    yacy = StubProvider("yacy", "other.example")
+    monkeypatch.setattr(federation, "PROVIDERS", (direct,))
+    monkeypatch.setattr(federation, "YACY", yacy)
+    monkeypatch.setattr(ranking_service, "rerank_scored", AsyncMock(return_value=[(0, score)]))
+
+    results, steps, warnings, _ = await collect(intent="general_web_research", requested=1)
+    assert [result["provider"] for result in results] == providers
+    assert [step["provider"] for step in steps] == providers
+    assert yacy.calls == providers.count("yacy")
+    assert not warnings
+
+
+async def test_yacy_skips_when_a_reference_resolves_a_lookup(monkeypatch):
+    direct = StubProvider("documentation", "docs.example")
+    yacy = StubProvider("yacy", "other.example")
+    reference = direct.result("https://docs.example/flatmap", "Array.flatMap")
+    reference["reference_match"] = references.STRONG_MATCH_BOOST
+    monkeypatch.setattr(direct, "search", AsyncMock(return_value=[reference]))
+    monkeypatch.setattr(federation, "PROVIDERS", (direct,))
+    monkeypatch.setattr(federation, "YACY", yacy)
+
+    results, steps, _, _ = await collect(query="Array.flatMap", intent="technical_documentation", requested=5)
+    assert results == [reference]
+    assert [step["provider"] for step in steps] == ["documentation"]
+    assert yacy.calls == 0
+
+
+async def test_yacy_fallback_covers_underfilled_lookups_without_scope(monkeypatch):
+    direct = StubProvider("direct", "direct.example")
+    yacy = StubProvider("yacy", "other.example")
+    monkeypatch.setattr(federation, "PROVIDERS", (direct,))
+    monkeypatch.setattr(federation, "YACY", yacy)
+
+    await collect()
+    await collect(intent="general_web_research", requested=2, include_domains=["direct.example"])
+    await collect(intent="general_web_research", requested=2, time_range="week")
+    assert yacy.calls == 0
+
+    results, steps, warnings, _ = await collect(requested=2)
+    assert [result["provider"] for result in results] == ["direct", "yacy"]
+    assert steps[-1]["provider"] == "yacy"
+    assert not warnings
+
+
+async def test_yacy_queries_the_peer_index_and_normalizes_results():
+    def handler(request):
+        assert request.url.path == "/yacysearch.json"
+        assert request.url.params["query"] == "solar panels"
+        assert request.url.params["resource"] == "global"
+        assert request.url.params["verify"] == "cacheonly"
+        assert request.url.params["lr"] == "lang_en"
+        return httpx.Response(200, json={"channels": [{"items": [
+            {"link": "https://solar.example/guide", "title": "Solar panels",
+             "description": "A <b>guide</b>", "pubDate": "2026-12-01"},
+            {"link": "http://127.0.0.1/guide", "title": "Internal result"},
+        ]}]})
+
+    provider = YaCy("http://yacy:8090/")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        response = await provider.run(client, SearchRequest("solar panels", 5, language="en-US"), timeout=1)
+    assert response["results"] == [
+        {"url": "https://solar.example/guide", "title": "Solar panels", "content": "A guide", "provider": "yacy"}
+    ]
+
+
+async def test_scoped_mcp_call_uses_direct_provider_without_fetching_result_pages(monkeypatch):
     direct = StubProvider("direct", "docs.example.org")
     excluded = StubProvider("excluded", "other.example.org")
     monkeypatch.setattr(federation, "PROVIDERS", (direct, excluded))
-    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": "Solar evidence. " * 40}))
+    fetch = AsyncMock()
+    monkeypatch.setattr(pages, "scrape_cached", fetch)
     async with Client(server.mcp) as client:
         response = await client.call_tool("search", {
             "query": "solar panels site:docs.example.org",
@@ -160,7 +231,9 @@ async def test_scoped_mcp_call_uses_direct_provider_and_preserves_evidence(monke
     assert data["meta"]["num_results_requested"] == 10
     result = data["results"][0]
     assert result["provider"] == "direct"
-    assert result["resource_uri"].startswith("trawlr://documents/")
+    assert result["scraped"] is False
+    assert "Relevant excerpt" in response.content[0].text
+    fetch.assert_not_awaited()
     assert excluded.calls == 0
 
 
@@ -334,49 +407,35 @@ async def test_headlines_without_feeds_report_missing_configuration(monkeypatch)
     assert encyclopedia.calls == 0
 
 
-async def test_historical_headlines_fall_back_to_index_and_verify_publication_dates(monkeypatch):
+async def test_historical_headlines_use_feed_publication_dates(monkeypatch):
     today = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     yesterday = today - timedelta(days=1)
     monkeypatch.setattr(search.settings, "search_timezone", timezone.utc)
-    archived = "https://archive.example/yesterday"
-    newer = "https://archive.example/today"
     fetched = []
 
     def handler(request):
         fetched.append(request.url.host)
-        if request.url.host == "publisher.example":
-            return httpx.Response(200, text=f"""<rss><channel>
-                <item><title>Today's lead</title><link>/today</link><pubDate>{format_datetime(today)}</pubDate></item>
-                <item><title>Yesterday's lead</title><link>/yesterday</link><pubDate>{format_datetime(yesterday)}</pubDate></item>
-                </channel></rss>""")
-        assert request.url.host == "api.gdeltproject.org"
-        assert request.url.params["startdatetime"] == yesterday.strftime("%Y%m%d%H%M%S")
-        assert request.url.params["enddatetime"] == today.strftime("%Y%m%d%H%M%S")
-        return httpx.Response(200, json={"articles": [
-            {"url": archived, "title": "Archived article", "seendate": yesterday.strftime("%Y%m%dT%H%M%SZ")},
-            {"url": newer, "title": "Outside date", "seendate": yesterday.strftime("%Y%m%dT%H%M%SZ")},
-        ]})
-
-    async def fetch_article(url, *args, **kwargs):
-        return {"content": "Text from the news article.", "metadata": {
-            "date": (yesterday if url == archived else today).isoformat(),
-        }}
+        assert request.url.host == "publisher.example"
+        return httpx.Response(200, text=f"""<rss><channel>
+            <item><title>Today's lead</title><link>/today</link><pubDate>{format_datetime(today)}</pubDate></item>
+            <item><title>Yesterday's lead</title><link>/yesterday</link><pubDate>{format_datetime(yesterday)}</pubDate></item>
+            </channel></rss>""")
 
     client_class = httpx.AsyncClient
     monkeypatch.setattr(
         federation.httpx, "AsyncClient", lambda **kwargs: client_class(transport=httpx.MockTransport(handler), **kwargs),
     )
     monkeypatch.setattr(federation, "PROVIDERS", (publications.PublisherFeed("https://publisher.example/rss"), publications.GDELT()))
-    scrape = AsyncMock(side_effect=fetch_article)
+    scrape = AsyncMock()
     monkeypatch.setattr(pages, "scrape_cached", scrape)
 
     async with Client(server.mcp) as client:
         reply = await client.call_tool("search", {"query": f"top news {yesterday:%B %d, %Y}"})
     data = reply.structured_content
-    assert [r["title"] for r in data["results"]] == ["Yesterday's lead", "Archived article"]
-    assert data["meta"]["date_filter"]["excluded_outside_window"] == 1
-    assert fetched == ["publisher.example", "api.gdeltproject.org"]
-    assert {call.args[0] for call in scrape.await_args_list} == {archived, newer}
+    assert [r["title"] for r in data["results"]] == ["Yesterday's lead"]
+    assert data["meta"]["date_filter"]["eligible"] == 1
+    assert fetched == ["publisher.example"]
+    scrape.assert_not_awaited()
 
 
 async def test_temporal_search_works_outside_news_and_filters_before_ranking(monkeypatch):
@@ -410,7 +469,7 @@ def test_topic_news_routes_to_news_and_matches_feed_subject():
     assert federation.routing.provider_categories("breaking news about solar", "current_events") == ("news",)
 
 
-async def test_topical_news_keeps_the_index_in_the_initial_provider_batch(monkeypatch):
+async def test_topical_news_uses_the_index_for_unbounded_queries(monkeypatch):
     index = publications.GDELT()
     index.search = AsyncMock(return_value=[])
     feeds = [publications.PublisherFeed(f"https://publisher{i}.example/rss") for i in range(5)]
@@ -420,6 +479,10 @@ async def test_topical_news_keeps_the_index_in_the_initial_provider_batch(monkey
     _, steps, _, _ = await collect(query="latest news about solar")
     assert steps[0]["provider"] == index.name
     index.search.assert_awaited_once()
+    index.search.reset_mock()
+    _, steps, _, _ = await collect(query="latest news about solar", time_range="week")
+    assert steps and all(step["provider"].startswith("rss-") for step in steps)
+    index.search.assert_not_awaited()
 
 
 async def test_pubmed_preserves_esearch_order_and_exact_publication_date():

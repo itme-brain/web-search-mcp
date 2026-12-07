@@ -115,21 +115,27 @@ async def test_extract_preserves_rate_limit_details(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_mcp_search_accepts_rate_limit_metadata_and_falls_back_to_snippet(monkeypatch, searxng_mode):
+async def test_result_page_rate_limit_is_reported_by_read(monkeypatch, searxng_mode):
+    url = "https://limited.example/article"
     monkeypatch.setattr(searxng, "search", AsyncMock(return_value={
-        "results": [{"url": "https://limited.example/article", "title": "Article",
+        "results": [{"url": url, "title": "Article",
                      "content": "Useful article snippet about Python asyncio semaphores."}],
         "unresponsive_engines": [],
     }))
-    monkeypatch.setattr(pages, "scrape_page", AsyncMock(return_value={
+    fetch = AsyncMock(return_value={
         "content": None, "metadata": {"diagnostic": "rate_limited", "http_status": 429,
                                       "retry_after_seconds": 120, "error": "HTTP 429"},
-    }))
+    })
+    monkeypatch.setattr(documents, "scrape_page", fetch)
+    monkeypatch.setattr(documents, "_detect_file_type", AsyncMock(return_value=("html", "text/html")))
+    monkeypatch.setattr(documents, "fetch_archived_document", AsyncMock(return_value=None))
     async with Client(server_app) as client:
         result = await client.call_tool_mcp("search", {"query": "Python asyncio semaphores"})
-    assert not result.is_error
-    data = result.structured_content
-    assert data["results"][0]["metadata"]["http_status"] == 429
-    assert data["results"][0]["metadata"]["retry_after_seconds"] == 120
-    assert data["results"][0]["scraped"] is False
-    assert any("rate_limited" in item["detail"] for item in data["meta"]["warnings"])
+        assert not result.is_error
+        assert result.structured_content["results"][0]["scraped"] is False
+        fetch.assert_not_awaited()
+        opened = await client.call_tool_mcp("read", {"target": url})
+    fetch.assert_awaited_once_with(url)
+    assert opened.structured_content["status"] == "error"
+    assert opened.structured_content["metadata"]["http_status"] == 429
+    assert opened.structured_content["metadata"]["retry_after_seconds"] == 120

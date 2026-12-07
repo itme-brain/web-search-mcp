@@ -128,7 +128,7 @@ async def _run_tool(client: Client, name: str, tool: str, args: dict) -> None:
 
 
 async def _burst_search(client: Client) -> None:
-    """Run five consecutive searches and report provider, engine, and scrape warnings."""
+    """Run five consecutive searches and report discovery warnings."""
     print(f"\n{SEPARATOR}\n[degraded-mode spike: 5 consecutive searches]\n{SEPARATOR}")
     queries = [
         "global markets today",
@@ -184,7 +184,7 @@ async def _cache_warmup(client: Client) -> None:
 
 
 async def _evidence_handle(client: Client) -> None:
-    """Search once, then read a returned stable evidence handle."""
+    """Read a search result URL and expand the resulting evidence handle."""
     print(f"\n{SEPARATOR}\n[evidence: expand stable resource handle]\n{SEPARATOR}")
     try:
         first = await client.call_tool(
@@ -202,9 +202,15 @@ async def _evidence_handle(client: Client) -> None:
     if not payload:
         print("  !! no results from initial search")
         return
-    reference = next((item["resource_uri"] for item in payload if item.get("resource_uri")), None)
+    url = payload[0]["url"]
+    try:
+        opened = await client.call_tool("read", {"target": url})
+    except Exception as exc:
+        print(f"  opening result URL FAILED: {exc}")
+        return
+    reference = (opened.structured_content or {}).get("resource_uri")
     if not reference:
-        print("  !! search result did not include a stable evidence handle")
+        print("  !! page read did not include a stable evidence handle")
         return
 
     started = time.monotonic()

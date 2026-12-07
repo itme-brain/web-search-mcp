@@ -1,10 +1,4 @@
-"""Search tool: orchestrates discovery, ranking, fetching, and memory.
-
-Pipeline: parse query -> discover candidates -> rerank candidates -> fetch top
-pages -> merge retrieval memory -> rerank passages -> shape response -> persist.
-Each stage lives with its operation (discovery/, ranking/, crawling/,
-storage/, presentation/); this module only sequences them.
-"""
+"""Discover and rank sources using provider snippets and existing retrieval memory."""
 
 import logging
 import time
@@ -17,8 +11,7 @@ from trawlr.config import freshness as freshness_config
 from trawlr.config import routing
 from trawlr.config import search as search_config
 from trawlr.config.query_dates import query_window
-from trawlr.config.settings import MAX_RESULTS, MAX_SCRAPE, RERANK_MODEL, settings
-from trawlr.crawling import search_fetch
+from trawlr.config.settings import MAX_RESULTS, RERANK_MODEL, settings
 from trawlr.discovery import federation, references, searxng
 from trawlr.discovery.query import site_filter
 from trawlr.http import validators
@@ -51,15 +44,9 @@ async def search_impl(
     include_domains: list[str] | None = None,
     exclude_domains: list[str] | None = None,
 ) -> dict:
-    """Search the web, scrape top results, and return structured JSON ranked by relevance.
+    """Return ranked sources and snippets. Use read to open a result page.
 
-    Pipeline: federated discovery -> candidate rerank -> selective scrape ->
-    chunk rerank -> formatted evidence. Scraped pages are split into paragraphs
-    and reranked at the chunk level, so only query-relevant excerpts are returned.
-
-    Candidate retrieval is intentionally broader than `num_results`; scraping
-    remains bounded by the requested result count and MAX_SCRAPE. Results are backed by shared
-    Valkey caches across requests.
+    The former scrape_limit argument is accepted for scripting compatibility.
     """
     query = validators.validate_query(query)
     request_id = uuid.uuid4().hex
@@ -78,10 +65,6 @@ async def search_impl(
     window = freshness_config.rolling_window(time_range, now) if time_range else inferred_window
     freshness_policy = freshness_config.policy_for(time_range, window=window, now=now)
     source_types = source_quality.normalize_source_types(source_types)
-    older_headlines = bool(headline_window and window and window.includes_older_dates(now))
-    scrape_budget = 0 if headline_window and not older_headlines else min(num_results, MAX_SCRAPE)
-    if scrape_limit is not None:
-        scrape_budget = min(scrape_budget, scrape_limit)
     max_passages = search_config.validate_optional_positive_int("max_passages", max_passages, maximum=8) or 2
     max_chars_per_result = search_config.validate_optional_positive_int(
         "max_chars_per_result", max_chars_per_result, maximum=8000
@@ -99,7 +82,7 @@ async def search_impl(
     search_queries = [discovery_query]
     candidate_budget = search_config.candidate_budget(num_results)
     news_next_actions = ["Use read with a publisher or article URL for more news coverage."]
-    if older_headlines:
+    if headline_window and window and window.includes_older_dates(now):
         news_next_actions = ["Try a publisher archive or an article URL from the requested dates."]
 
     search_started = time.monotonic()
@@ -152,14 +135,7 @@ async def search_impl(
         timings_ms["candidate_rerank"] = int((time.monotonic() - candidate_rerank_started) * 1000)
         degraded = degraded or candidate_rank_degraded
 
-    scrape_started = time.monotonic()
-    reference_only = exact_reference and not window
-    entries, to_scrape, scrape_warnings = await search_fetch.scrape_entries(
-        results, min(scrape_budget, 2) if reference_only else scrape_budget, freshness_policy,
-        window=window, reference_only=reference_only, undated_only=bool(headline_window),
-    )
-    timings_ms["scrape"] = int((time.monotonic() - scrape_started) * 1000)
-    warnings.extend(scrape_warnings)
+    entries = search_results.discovery_entries(results)
 
     if not news_search and not exact_reference:
         semantic_started = time.monotonic()
@@ -175,7 +151,7 @@ async def search_impl(
         response = search_results.empty_response(
             request_id=request_id, query=query, window=window,
             include_domains=include_domains, exclude_domains=exclude_domains,
-            num_results=num_results, scrape_budget=scrape_budget,
+            num_results=num_results,
             max_passages=max_passages, max_chars_per_result=max_chars_per_result,
             search_queries=search_queries, source_types=source_types,
             degraded=degraded, warnings=warnings, timings_ms=timings_ms,
@@ -219,7 +195,7 @@ async def search_impl(
     if len(structured_results) >= num_results and search_degraded:
         degraded = candidate_rank_degraded or rank_degraded
     elif len(structured_results) < num_results and any(
-        w.get("type") in {"search_failed", "provider_skipped", "scrape_failed"} for w in warnings
+        w.get("type") in {"search_failed", "provider_skipped"} for w in warnings
     ):
         degraded = True
 
@@ -242,7 +218,7 @@ async def search_impl(
             "next_actions": next_actions,
             "num_results_requested": num_results,
             "num_results_returned": len(structured_results),
-            "scrape_top": to_scrape,
+            "scrape_top": 0,
             "max_passages": max_passages,
             "max_chars_per_result": max_chars_per_result,
             "search_queries": search_queries,
@@ -260,12 +236,11 @@ async def search_impl(
         },
     }
 
-    # --- persist to shared cache ---
-    await search_memory.persist_results(structured_results, new_urls, entries, index_semantic=not exact_reference)
+    await search_memory.mark_seen(new_urls)
 
     observability.observe_tool_response("search", response)
     log.info(
-        "request_id=%s query=%r chunks=%d pages=%d semantic_hits=%d degraded=%s",
+        "request_id=%s query=%r chunks=%d candidates=%d semantic_hits=%d degraded=%s",
         request_id, query, chunk_count, len(entries), semantic_hits, degraded,
     )
 

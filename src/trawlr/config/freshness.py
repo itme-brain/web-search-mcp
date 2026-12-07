@@ -86,12 +86,6 @@ def filter_dated_entries(entries: list[dict], window: DateWindow | str, *, now: 
     return eligible, report
 
 
-_PAGE_MAX_AGE_SECONDS = {
-    "day": 15 * 60,
-    "week": 60 * 60,
-    "month": 6 * 60 * 60,
-    "year": 24 * 60 * 60,
-}
 _SEARCH_MAX_AGE_SECONDS = {
     "day": 5 * 60,
     "week": 10 * 60,
@@ -105,7 +99,6 @@ class FreshnessPolicy:
     """Cache and memory rules for a normalized optional time range."""
 
     time_range: str | None
-    page_max_age_seconds: int | None
     search_max_age_seconds: int | None
     allow_unverified_memory: bool
 
@@ -116,10 +109,9 @@ def policy_for(time_range: str | None, *, window: DateWindow | None = None, now:
         duration = (window.end or now or datetime.now(timezone.utc)) - window.start
         time_range = next((name for name, days in _WINDOW_DAYS.items() if duration <= timedelta(days=days)), "year")
     if time_range is None:
-        return FreshnessPolicy(None, None, None, True)
+        return FreshnessPolicy(None, None, True)
     return FreshnessPolicy(
         time_range=time_range,
-        page_max_age_seconds=_PAGE_MAX_AGE_SECONDS[time_range],
         search_max_age_seconds=_SEARCH_MAX_AGE_SECONDS[time_range],
         allow_unverified_memory=False,
     )

@@ -1,7 +1,7 @@
 """Research publications, public news discovery, and publisher feeds."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import hashlib
 import re
 import time
@@ -203,7 +203,7 @@ class Crossref(Provider):
 class GDELT(Provider):
     name = "gdelt"
     categories = ("news",)
-    filters = ("time_range", "language")
+    filters = ("language",)
     timeout = 4
     min_interval = 10
 
@@ -211,7 +211,8 @@ class GDELT(Provider):
         return (*super().cache_key(request), request.include_domains, request.exclude_domains)
 
     def supports(self, request):
-        return not request.window_end or request.window_end > datetime.now(timezone.utc) - timedelta(days=365)
+        # Article search dates describe when GDELT indexed a page.
+        return request.date_window is None and request.time_range is None
 
     async def search(self, client, request):
         query = "news" if routing.headline_window(request.query) else request.query
@@ -224,22 +225,11 @@ class GDELT(Provider):
             query += " sourcelang:english"
         params = {
             "query": query, "mode": "artlist", "format": "json",
-            "maxrecords": max(5, request.limit),
+            "maxrecords": max(5, request.limit), "timespan": "30d",
         }
-        if request.date_window and not request.time_range:
-            now = datetime.now(timezone.utc)
-            start = max(request.date_window.start, now - timedelta(days=365))
-            end = min(request.window_end or now, now)
-            if start >= end:
-                return []
-            params.update(startdatetime=start.strftime("%Y%m%d%H%M%S"), enddatetime=end.strftime("%Y%m%d%H%M%S"))
-        else:
-            params["timespan"] = {"day": "1d", "week": "7d", "month": "30d", "year": "90d"}.get(request.time_range, "30d")
         data = await self.fetch(client, "https://api.gdeltproject.org/api/v2/doc/doc", params)
         if data == {}:
             return []
-        # GDELT's seendate is when it indexed an article. Page extraction can
-        # establish publication time for a strict date filter.
         return [
             result for item in data["articles"]
             if (result := self.result(item.get("url"), item.get("title")))

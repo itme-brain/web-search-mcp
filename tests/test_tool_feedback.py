@@ -52,24 +52,23 @@ async def test_dated_search_recovers_from_news_captcha_without_relaxing_dates(mo
 
 
 @pytest.mark.asyncio
-async def test_recovered_fetch_failure_is_warning_without_retry_signal(monkeypatch):
-    monkeypatch.setattr(searxng, "search", AsyncMock(return_value=make_search_results([
-        "https://blocked.example/a", "https://docs.example/b", "https://other.example/c",
-    ])))
-    async def scrape(url, *args, **kwargs):
-        return {"content": None, "metadata": {"http_status": 403}} if "blocked" in url else {"content": BODY}
-    monkeypatch.setattr(pages, "scrape_cached", scrape)
+async def test_recovered_provider_failure_is_warning_without_retry_signal(monkeypatch):
+    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=[
+        RuntimeError("Upstream unavailable"),
+        make_search_results(["https://docs.example/b", "https://other.example/c"]),
+    ]))
     result = await search.search_impl("Python asyncio documentation", num_results=2)
     assert len(result["results"]) == 2
     assert not result["meta"]["degraded"]
-    assert any(w["type"] == "scrape_failed" for w in result["meta"]["warnings"])
+    assert any(w["type"] == "search_failed" for w in result["meta"]["warnings"])
     assert not any("retry" in action.lower() for action in result["meta"]["next_actions"])
 
 
 @pytest.mark.asyncio
-async def test_unrecovered_fetch_failure_recommends_retry(monkeypatch):
-    monkeypatch.setattr(searxng, "search", AsyncMock(return_value=make_search_results(["https://blocked.example/a"])))
-    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": None}))
+async def test_underfilled_provider_failure_recommends_retry(monkeypatch):
+    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=[
+        RuntimeError("Upstream unavailable"), make_search_results(["https://docs.example/a"]),
+    ]))
     result = await search.search_impl("Python asyncio documentation", num_results=3)
     assert result["meta"]["degraded"]
     assert any("retry" in action.lower() for action in result["meta"]["next_actions"])

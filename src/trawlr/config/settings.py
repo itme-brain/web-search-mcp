@@ -9,10 +9,10 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     searxng_url: str = "http://searxng:8080"
+    yacy_url: str = ""
     search_mode: Literal["federated", "searxng"] = "federated"
     enable_searxng_fallback: bool = False
     discovery_timeout: float = Field(default=5.0, gt=0, le=30)
-    search_fetch_timeout: float = Field(default=10.0, gt=0, le=60)
     search_contact: str = ""
     search_rss_feeds: str = ""
     search_timezone: ZoneInfo = ZoneInfo("UTC")
@@ -28,7 +28,6 @@ class Settings(BaseSettings):
     rerank_max_length: int = 512
     request_timeout: int = 30
     max_results: int = 20
-    max_scrape: int = 10
     max_candidates: int = 60
     max_pdf_bytes: int = 25 * 1024 * 1024
     max_text_bytes: int = 10 * 1024 * 1024
@@ -46,13 +45,11 @@ RERANK_BATCH_SIZE = settings.rerank_batch_size
 RERANK_MAX_LENGTH = settings.rerank_max_length
 REQUEST_TIMEOUT = settings.request_timeout
 MAX_RESULTS = settings.max_results
-MAX_SCRAPE = settings.max_scrape
 MAX_CANDIDATES = settings.max_candidates
 MAX_PDF_BYTES = settings.max_pdf_bytes
 MAX_TEXT_BYTES = settings.max_text_bytes
 
 HTTP_TIMEOUT = max(REQUEST_TIMEOUT // 2, 10)
-MAX_CONTENT_CHARS = 20000
 TITLE_DEDUP_THRESHOLD = 97.0
 CHUNK_GAP = "\n\n[…]\n\n"
 MAX_MAP_URLS = 50

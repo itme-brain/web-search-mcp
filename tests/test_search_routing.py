@@ -1,4 +1,4 @@
-"""Coverage-driven routing and bounded fetch replacement regressions."""
+"""Coverage-driven discovery routing regressions."""
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -7,7 +7,6 @@ from trawlr.config import routing
 from trawlr.config.freshness import policy_for
 from trawlr.tools import search
 from tests.conftest import make_search_results
-from trawlr.crawling import search_fetch
 from trawlr.discovery import searxng
 from trawlr.ranking import service as ranking_service
 from trawlr.storage import pages
@@ -99,44 +98,6 @@ async def test_engine_selection_reaches_searxng(monkeypatch):
     monkeypatch.setattr(searxng.httpx, "AsyncClient", lambda **kw: client)
     await searxng.search("test", engines=("bing news", "google news"))
     assert client.get.call_args.kwargs["params"]["engines"] == "bing news,google news"
-
-
-@pytest.mark.asyncio
-async def test_failed_fetches_are_replaced_and_snippets_retained(monkeypatch):
-    scraped = AsyncMock(side_effect=[
-        {"content": None, "metadata": {"diagnostic": "access_denied", "http_status": 403}},
-        {"content": "Accepted page " * 30},
-        {"content": "Replacement page " * 30},
-    ])
-    monkeypatch.setattr(pages, "scrape_cached", scraped)
-    entries, attempts, warnings = await search_fetch.scrape_entries(candidates(8)["results"], 2, policy_for(None))
-    assert attempts == 3
-    assert scraped.await_count == 3
-    assert not entries[0]["scraped"]
-    assert entries[0]["content"].startswith("snippet")
-    assert entries[0]["metadata"]["http_status"] == 403
-    assert sum(e["scraped"] for e in entries) == 2
-    assert any(w["type"] == "scrape_failed" for w in warnings)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("cap", [3, 5, 9])
-async def test_fetch_failure_storm_is_bounded(monkeypatch, cap):
-    monkeypatch.setattr(search_fetch, "MAX_SCRAPE", cap)
-    scraped = AsyncMock(side_effect=RuntimeError("crawler unavailable"))
-    monkeypatch.setattr(pages, "scrape_cached", scraped)
-    _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], 3, policy_for(None))
-    assert attempts == min(cap, 6)
-    assert scraped.await_count == min(cap, 6)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("target", [1, 2, 3])
-async def test_successful_fetches_stop_at_target(monkeypatch, target):
-    scraped = AsyncMock(return_value={"content": "Useful content " * 30})
-    monkeypatch.setattr(pages, "scrape_cached", scraped)
-    _, attempts, _ = await search_fetch.scrape_entries(candidates(20)["results"], target, policy_for(None))
-    assert attempts == scraped.await_count == target
 
 
 def test_specialist_routes_have_no_duplicate_engines():

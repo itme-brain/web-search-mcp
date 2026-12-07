@@ -85,10 +85,11 @@ async def test_read_fails_closed_when_dns_lookup_fails(fake_dns):
 async def test_search_returns_structured_json():
     search_mock = AsyncMock(return_value=make_search_results(URLS_A[:2]))
     rerank_mock = AsyncMock(side_effect=_identity_rerank)
+    scrape_mock = AsyncMock()
 
     with (
         patch(PATCH_SEARCH, search_mock),
-        patch("trawlr.storage.pages.scrape_page", AsyncMock(return_value={"content": "# Page\n\nfull page body text with at least enough words to clear the speculative cache admission floor for tests.", "title": None, "screenshot": None})),
+        patch("trawlr.storage.pages.scrape_page", scrape_mock),
         patch(PATCH_RERANK, rerank_mock),
     ):
         payload = await search_tool.search_impl("test query", num_results=2)
@@ -97,8 +98,9 @@ async def test_search_returns_structured_json():
     assert payload["meta"]["reranker"]["name"] == "flashrank"
     assert payload["meta"]["num_results_returned"] == 2
     assert payload["results"][0]["url"] == "https://example.com/a1"
-    assert payload["results"][0]["scraped"] is True
+    assert payload["results"][0]["scraped"] is False
     assert payload["results"][0]["passages"]
     assert "content" not in payload["results"][0]
-    assert "snippet" not in payload["results"][0]
+    assert payload["results"][0]["snippet"] == "snippet for https://example.com/a1"
+    scrape_mock.assert_not_awaited()
     assert not ({"brief", "findings", "answer", "summary", "key_evidence"} & payload["meta"].keys())

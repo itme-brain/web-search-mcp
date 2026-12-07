@@ -9,7 +9,6 @@ x-healthcheck-defaults: &healthcheck-defaults
 x-mcp-environment: &mcp-environment
   SEARCH_MODE: ${SEARCH_MODE:-federated}
   DISCOVERY_TIMEOUT: ${DISCOVERY_TIMEOUT:-5}
-  SEARCH_FETCH_TIMEOUT: ${SEARCH_FETCH_TIMEOUT:-10}
   DISCOVERY_CACHE_TTL_S: ${DISCOVERY_CACHE_TTL_S:-}
   SEARCH_CONTACT: ${SEARCH_CONTACT:-}
   TRAWLR_USER_AGENT: ${TRAWLR_USER_AGENT:-}
@@ -21,6 +20,7 @@ x-mcp-environment: &mcp-environment
   GITHUB_TOKEN: ${GITHUB_TOKEN:-}
   ENABLE_SEARXNG_FALLBACK: ${ENABLE_SEARXNG_FALLBACK:-0}
   SEARXNG_URL: ${SEARXNG_URL:-http://searxng:8080}
+  YACY_URL: ${YACY_URL:-}
   CRAWL4AI_URL: http://crawl4ai:11235
   CRAWL4AI_API_TOKEN: ${CRAWL4AI_API_TOKEN:?run `just setup` to generate the internal Crawl4AI token}
   RERANK_BACKEND: ${RERANK_BACKEND:-flashrank}
@@ -34,7 +34,6 @@ x-mcp-environment: &mcp-environment
   MAX_PDF_BYTES: ${MAX_PDF_BYTES:-26214400}
   MAX_TEXT_BYTES: ${MAX_TEXT_BYTES:-10485760}
   MAX_RESULTS: ${MAX_RESULTS:-20}
-  MAX_SCRAPE: ${MAX_SCRAPE:-10}
   MAX_CANDIDATES: ${MAX_CANDIDATES:-60}
   CACHE_TTL_S: ${CACHE_TTL_S:-3600}
   SEARXNG_CACHE_TTL_S: ${SEARXNG_CACHE_TTL_S:-}
@@ -93,6 +92,15 @@ services:
       <<: *healthcheck-defaults
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz', timeout=3).read()"]
 
+  yacy:
+    image: ${YACY_IMAGE:-docker.io/yacy/yacy_search_server@sha256:89e750300954ce53f257dff8d0ddb04883bd9e19d4cdc7f7649f336b8d37927f}
+    profiles: ["yacy"]
+    restart: unless-stopped
+    environment:
+      YACY_UPNP_ENABLED: "false"
+    volumes:
+      - yacy-data:/opt/yacy_search_server/DATA
+
   crawl4ai:
     image: ${CRAWL4AI_IMAGE:-unclecode/crawl4ai:0.9.2}
     container_name: crawl4ai
@@ -119,4 +127,5 @@ services:
 
 volumes:
   searxng-data:
+  yacy-data:
   valkey-data:

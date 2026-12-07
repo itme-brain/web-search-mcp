@@ -8,10 +8,9 @@ import httpx
 from trawlr.common import dedup_results, filter_results_by_domain, make_warning
 from trawlr.config import freshness as freshness_config
 from trawlr.config import routing
-from trawlr.config.settings import SEARXNG_URL, HTTP_TIMEOUT, MIN_RELEVANCE_SCORE
+from trawlr.config.settings import SEARXNG_URL, HTTP_TIMEOUT
 from trawlr.discovery import federation
-from trawlr.http import urls as url_utils
-from trawlr.ranking import service as ranking_service
+from trawlr.ranking.search import has_candidate_coverage
 from trawlr.ranking import source_quality
 from trawlr.storage import cache as cache_module
 
@@ -79,24 +78,6 @@ async def cached_search(
     return await cache_module.searxng_cache.get_or_load(key, load, max_age_seconds=max_age_seconds)
 
 
-async def _coverage_sufficient(
-    query: str, results: list[dict], requested: int, *, domain_limit: int,
-) -> bool:
-    """Require relevant candidates and distinct hosts before skipping fallback."""
-    if len(results) < max(4, requested * 2):
-        return False
-    documents = ["\n".join((r.get("title", ""), r.get("content", ""))) for r in results]
-    try:
-        scores = await ranking_service.rerank_scored(query, documents)
-    except Exception:
-        return False  # Uncertain coverage should broaden retrieval.
-    relevant = [results[i] for i, score in scores if score >= MIN_RELEVANCE_SCORE]
-    return (
-        len(relevant) >= max(4, requested * 2)
-        and len({url_utils.domain_from_url(r.get("url", "")) for r in relevant}) >= domain_limit
-    )
-
-
 async def collect_candidates(
     *,
     search_query: str,
@@ -144,8 +125,8 @@ async def collect_candidates(
             )
             if source_quality.matches_source_types(result.get("url", ""), source_types)
         ])
-        if freshness_policy.time_range is None and stage + 1 < len(stages) and await _coverage_sufficient(
-            search_query, candidates, requested_results,
+        if freshness_policy.time_range is None and stage + 1 < len(stages) and await has_candidate_coverage(
+            search_query, candidates, minimum=max(4, requested_results * 2),
             domain_limit=min(2, len(include_domains)) if include_domains else 2,
         ):
             break

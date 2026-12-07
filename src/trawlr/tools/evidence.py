@@ -1,6 +1,7 @@
 """Targeted expansion for durable document and chunk evidence handles."""
 
 import asyncio
+import logging
 import time
 
 from trawlr import observability
@@ -10,6 +11,9 @@ from trawlr.extraction import documents
 from trawlr.presentation import models
 from trawlr.storage import cache
 from trawlr.storage import evidence as evidence_store
+from trawlr.storage import memory
+
+log = logging.getLogger(__name__)
 
 
 async def read_evidence_impl(
@@ -44,11 +48,17 @@ async def read_url_impl(url: str, *, chunk_start: int | None = None) -> dict:
         document = await documents.fetch_document(url, cache.page_cache)
     if document["status"] == "ok":
         content = document["content"]
+        metadata = document.get("metadata") or {}
         chunks = text_utils.chunk_text(content)
         record = await evidence_store.persist_document(
             url=url, title=document.get("title"), content=content,
-            metadata=document.get("metadata"), chunks=chunks,
+            metadata=metadata, chunks=chunks,
         )
+        if not document.get("cached") and metadata.get("source") != "wayback":
+            try:
+                await memory.remember_document(url=url, title=document.get("title"), content=content, metadata=metadata)
+            except Exception as exc:
+                log.warning("Could not remember read document url=%s error=%s", url, exc)
         response = await _read_record(
             record, url, chunk_start=chunk_start, max_chunks=None, chunk_texts=chunks,
             cached=document.get("cached", False),

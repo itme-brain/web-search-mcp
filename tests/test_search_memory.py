@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tests.conftest import make_search_results
-from trawlr.storage.memory import persist_results as _persist_search_memory
+from trawlr.storage.memory import remember_document
 from trawlr.tools import search as search_tool
 
 
@@ -16,35 +16,17 @@ PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
 
 
 @pytest.mark.asyncio
-async def test_search_memory_indexes_full_document_after_compact_response():
+async def test_search_memory_indexes_a_full_read_document():
     full_content = "Complete page content that is longer than the returned passage."
-    results = [{
-        "url": "https://example.com/page",
-        "title": "Page",
-        "domain": "example.com",
-        "source_type": "web",
-        "scraped": True,
-        "passages": [{"citation": "1.1", "text": "returned passage"}],
-    }]
-    entries = [{
-        "url": "https://example.com/page",
-        "title": "Page",
-        "content": "truncated content",
-        "full_content": full_content,
-        "metadata": {"date": "2026-08-08"},
-        "scraped": True,
-    }]
-    seen_set = AsyncMock()
     memory_set = AsyncMock()
     index_page = AsyncMock()
 
     with (
-        patch("trawlr.storage.cache.seen_urls.set", seen_set),
         patch("trawlr.storage.cache.page_memory_cache.set", memory_set),
         patch("trawlr.storage.semantic.index_page", index_page),
     ):
-        await _persist_search_memory(
-            results, ["https://example.com/page"], entries
+        await remember_document(
+            url="https://example.com/page", title="Page", content=full_content, metadata={"date": "2026-08-08"},
         )
 
     assert memory_set.await_args.args[1]["content"] == full_content

@@ -19,12 +19,16 @@ date. [Robots Exclusion Protocol](https://www.rfc-editor.org/rfc/rfc9309)
 at most two child pages for sparse outlines. The returned tree is scoped to
 the starting URL, and the response reports when its URL limit is reached.
 
-Search tries up to three providers in parallel and can broaden to five when
+Search tries up to three direct providers in parallel and can broaden to five when
 the initial pool underfills. Results are interleaved, deduplicated, and capped at
-`MAX_CANDIDATES` before the existing reranker runs. An enabled SearXNG fallback
-may contribute one request within the same discovery deadline. General queries
-have encyclopedia and entity coverage by default, with additional sources
-selected by topical cues. Known page URLs can be opened with `read`.
+`MAX_CANDIDATES` before the existing reranker runs. For open-web queries without
+a required domain or date range, YaCy can fill gaps within the same discovery
+deadline. An exact documentation result can skip YaCy. Otherwise the service
+checks for enough relevant candidates, with two domains when a broad query
+requests multiple results. SearXNG can follow if enabled and time remains.
+General queries have encyclopedia and entity coverage by default, with
+additional sources selected by topical cues. Known page URLs can be opened
+with `read`.
 
 ## Programming references
 
@@ -67,8 +71,8 @@ and pipeline when adding sources.
   matching requests in one process share an upstream call. RSS feeds use a
   single cached snapshot per URL and match the query locally.
 - `/health` and `/ready` show passive provider health and cooldowns. Default
-  readiness checks local Crawl4AI and Valkey. A direct provider outage leaves
-  the server available for other sources.
+  readiness checks local Crawl4AI and Valkey. A provider outage leaves the
+  server available for other sources.
 - `meta.retrieval_steps` shows the provider, results, error class, and any
   native date filter. The structured result's `provider` identifies its
   discovery source. An underfilled response with provider or page-fetch
@@ -102,8 +106,8 @@ and policy area. It uses `DATA_GOV_API_KEY`, sent as a header so the key never
 appears in request URLs or logs, and is enabled only when that key is set. Without
 a named Congress it tries the current one, then the previous.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
-searches its recent news index and reports article links. Its index timestamp
-cannot establish a publication date. GitHub searches repositories, or issues
+searches its recent news index for queries without a date filter and reports
+article links. GitHub searches repositories, or issues
 for error reports: queries carrying an exception name, a panic, a traceback, a
 segfault, an exit code, or a compiler error code. Issue search keeps threads with
 at least five comments, where a fix is usually discussed, and error reports also
@@ -137,23 +141,19 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 General headline queries use the first five configured feeds in parallel. The server orders each
 feed by publication time and interleaves results across feeds. It defaults to
 the last 24 hours unless the caller requests another window. The first page
-contains headlines and feed snippets. For older windows with sparse feed
-coverage, Trawlr can query GDELT with date bounds and verify publication dates
-on the resulting pages. Article extraction on demand runs through `read`.
+contains headlines and feed snippets. Older roundups depend on the publication
+dates available from the configured feeds. Use `read` to open an article URL.
 
-Search reranks titles, snippets, and URLs before fetching selected pages.
-It targets three evidence pages for a first page. Fetches are bounded by `MAX_SCRAPE` and
-`SEARCH_FETCH_TIMEOUT` (10 seconds by default). Rejected or timed-out fetches
-retain provider snippets. The response shows up to ten distinct sources, with
-one short passage per leading result and brief snippets further down. Structured
-`scrape_top` counts attempted pages. The shared page cache also serves `read`.
+Search reranks titles, snippets, and URLs from discovery. The response shows
+up to ten distinct sources with short previews and may include evidence from
+previously read pages. Use `read` to fetch a result page. The structured
+`scrape_top` field reports zero.
 
 When `read` cannot get a page (an access challenge, an HTTP error, a timeout, or a
 host with no DNS answer), it asks the Internet Archive for the latest successful
 capture and extracts that instead. The response says it is an archived copy and
 includes the capture date, the archive link, and the live error in metadata
-(`source`, `archived_at`, `archive_url`, `live_error`). Archived copies are never
-written to the shared page cache, so searches and later reads still try the live
+(`source`, `archived_at`, `archive_url`, `live_error`). Later reads try the live
 page first. There is no fallback when the live attempt was refused for safety (a
 target or redirect in private address space) or exceeded the size limits.
 [Wayback availability API](https://archive.org/help/wayback_api.php)
@@ -166,10 +166,10 @@ queries such as `papers published from 2026-12-01 to 2026-12-05`. Dates that for
 the subject, such as the year in `2024 election`, stay in the search terms.
 
 Providers with date filtering receive an upstream filter where supported. The
-pipeline excludes sources with unknown dates or dates outside the interval. A
-provider publication date takes precedence over an extracted page date.
-Cached discovery responses and pages get tighter age limits for dated
-requests, and page and semantic memory are bypassed. The result's
+pipeline excludes sources with unknown dates or dates outside the interval
+using the dates supplied by discovery providers. Cached discovery responses
+get tighter age limits for dated requests, and page and semantic memory are
+bypassed. The result's
 `meta.date_filter` includes the cutoff, window end, and exclusion counts.
 Coverage and popularity signals come from the configured providers. Historical
 engagement rankings require a source with dated rankings or engagement history.
