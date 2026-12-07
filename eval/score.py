@@ -72,6 +72,7 @@ def _query_summary(row: dict) -> dict:
     top3_usefulness = _usefulness_score(results, judgments, top_n=3)
     top5_usefulness = _usefulness_score(results, judgments, top_n=5)
     scraped = sum(1 for item in results if item.get("scraped"))
+    steps = meta.get("retrieval_steps", [])
     return {
         "id": row["id"],
         "query": row["query"],
@@ -80,7 +81,8 @@ def _query_summary(row: dict) -> dict:
         "error": row.get("error"),
         "response_bytes": row.get("response_bytes", 0),
         "markdown_bytes": row.get("markdown_bytes", 0),
-        "fallback_attempted": any(step.get("provider") == "searxng" for step in meta.get("retrieval_steps", [])),
+        "fallback_attempted": sum(bool(step.get("engines")) for step in steps) > 1
+        or (meta.get("search_backend") != "searxng" and any(step.get("provider") == "searxng" for step in steps)),
         "results_returned": len(results),
         "scraped_results": scraped,
         "degraded": bool(meta.get("degraded")),

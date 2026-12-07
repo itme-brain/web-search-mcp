@@ -21,19 +21,16 @@ setup:
         echo ">> copying env.sample to .env"; \
         cp env.sample .env; \
     fi
-    @if [ ! -f searxng/config/settings.yml ]; then \
-        echo ">> rendering searxng/config/settings.yml with a random secret_key"; \
-        sed "s|ultrasecretkey|$(openssl rand -hex 32)|" searxng/config/settings.yml.template > searxng/config/settings.yml; \
-    fi
-    @if ! grep -Eq '^CRAWL4AI_API_TOKEN=.+$' .env; then \
-        echo ">> generating an internal Crawl4AI API token"; \
+    @for name in CRAWL4AI_API_TOKEN SEARXNG_SECRET; do \
+        if grep -Eq "^$name=.+$" .env; then continue; fi; \
+        echo ">> generating $name"; \
         token="$(openssl rand -hex 32)"; \
-        if grep -q '^CRAWL4AI_API_TOKEN=' .env; then \
-            sed -i "s|^CRAWL4AI_API_TOKEN=.*|CRAWL4AI_API_TOKEN=${token}|" .env; \
+        if grep -q "^$name=" .env; then \
+            sed -i "s|^$name=.*|$name=$token|" .env; \
         else \
-            printf '\nCRAWL4AI_API_TOKEN=%s\n' "${token}" >> .env; \
+            printf '\n%s=%s\n' "$name" "$token" >> .env; \
         fi; \
-    fi
+    done
 
 # Build and start the full stack detached.
 up: setup

@@ -1,6 +1,5 @@
 """Environment-backed settings and shared constants."""
 
-from typing import Literal
 from zoneinfo import ZoneInfo
 
 from pydantic import Field
@@ -9,16 +8,9 @@ from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
     searxng_url: str = "http://searxng:8080"
-    yacy_url: str = ""
-    search_mode: Literal["federated", "searxng"] = "federated"
-    enable_searxng_fallback: bool = False
     discovery_timeout: float = Field(default=5.0, gt=0, le=30)
     search_contact: str = ""
-    search_rss_feeds: str = ""
     search_timezone: ZoneInfo = ZoneInfo("UTC")
-    search_disabled_providers: str = ""
-    data_gov_api_key: str = ""
-    github_token: str = ""
     crawl4ai_url: str = "http://crawl4ai:11235"
     crawl4ai_api_token: str = ""
     rerank_backend: str = "flashrank"

@@ -72,7 +72,7 @@ async def benchmark(clients: dict[str, Client], queries: list[dict], output, *, 
 async def _main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mcp-url", default=DEFAULT_MCP_URL, help="MCP endpoint under test")
-    parser.add_argument("--fallback-url", help="Second MCP endpoint with SearXNG fallback enabled")
+    parser.add_argument("--fallback-url", help="Second MCP endpoint for comparison")
     parser.add_argument("--in-process", action="store_true", help="Use local MCP transport for reranker comparisons")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--timeout", type=float, default=45)

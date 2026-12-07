@@ -8,9 +8,6 @@ from trawlr.storage.pages import scrape_cached
 from trawlr.tools.search import search_impl
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
-
 def _rank_in_order(_query, documents):
     return [(idx, 1.0 - idx / 100) for idx in range(len(documents))]
 

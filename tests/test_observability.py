@@ -10,9 +10,6 @@ from trawlr.storage import semantic
 from trawlr.tools import search as search_tool
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
-
 def _identity_rerank(_query: str, documents: list[str]) -> list[tuple[int, float]]:
     return [(i, 0.5) for i in range(len(documents))]
 

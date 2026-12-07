@@ -115,7 +115,7 @@ async def test_extract_preserves_rate_limit_details(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_result_page_rate_limit_is_reported_by_read(monkeypatch, searxng_mode):
+async def test_result_page_rate_limit_is_reported_by_read(monkeypatch):
     url = "https://limited.example/article"
     monkeypatch.setattr(searxng, "search", AsyncMock(return_value={
         "results": [{"url": url, "title": "Article",

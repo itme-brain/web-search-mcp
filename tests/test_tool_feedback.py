@@ -13,12 +13,8 @@ from trawlr.storage import cache
 from trawlr.tools import search
 from trawlr.tools import evidence as evidence_tool
 from trawlr.discovery import searxng
-from trawlr.storage import pages
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
-BODY = "Useful documentation about Python asyncio TaskGroup exceptions and handling child tasks. " * 20
 BLOCK = "# Sorry, you have been blocked\nYou are unable to access example.com. Cloudflare Ray ID: abc123. Performance & security by Cloudflare."
 
 
@@ -35,43 +31,33 @@ def test_strict_date_window_excludes_old_unknown_and_future_sources():
 
 
 @pytest.mark.asyncio
-async def test_dated_search_recovers_from_news_captcha_without_relaxing_dates(monkeypatch):
+async def test_dated_search_filters_partial_results_from_searxng(monkeypatch):
     now = datetime.now(timezone.utc)
     payload = make_search_results([f"https://source{i}.example/doc" for i in range(4)])
     for item, date in zip(payload["results"], [now - timedelta(hours=1), now - timedelta(days=100), None, now + timedelta(days=3)]):
         item["publishedDate"] = date.isoformat() if date else None
-    upstream = AsyncMock(side_effect=[{"results": [], "unresponsive_engines": [["bing news", "CAPTCHA"]]}, payload])
+    payload["unresponsive_engines"] = [["example engine", "CAPTCHA"]]
+    upstream = AsyncMock(return_value=payload)
     monkeypatch.setattr(searxng, "search", upstream)
-    monkeypatch.setattr(pages, "scrape_cached", AsyncMock(return_value={"content": BODY}))
     result = await search.search_impl("latest Python announcement", num_results=1, time_range="week")
     assert [r["url"] for r in result["results"]] == ["https://source0.example/doc"]
-    assert upstream.call_args_list[0].kwargs["time_range"] == "week"
-    assert upstream.call_args_list[1].kwargs["time_range"] is None
+    upstream.assert_awaited_once()
+    assert upstream.call_args.kwargs["time_range"] == "week"
     assert result["meta"]["date_filter"]["policy"] == "strict"
     assert not result["meta"]["degraded"]
+    assert any(warning["type"] == "engine_unresponsive" for warning in result["meta"]["warnings"])
 
 
 @pytest.mark.asyncio
-async def test_recovered_provider_failure_is_warning_without_retry_signal(monkeypatch):
-    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=[
-        RuntimeError("Upstream unavailable"),
-        make_search_results(["https://docs.example/b", "https://other.example/c"]),
-    ]))
-    result = await search.search_impl("Python asyncio documentation", num_results=2)
-    assert len(result["results"]) == 2
-    assert not result["meta"]["degraded"]
-    assert any(w["type"] == "search_failed" for w in result["meta"]["warnings"])
-    assert not any("retry" in action.lower() for action in result["meta"]["next_actions"])
-
-
-@pytest.mark.asyncio
-async def test_underfilled_provider_failure_recommends_retry(monkeypatch):
-    monkeypatch.setattr(searxng, "search", AsyncMock(side_effect=[
-        RuntimeError("Upstream unavailable"), make_search_results(["https://docs.example/a"]),
-    ]))
+async def test_underfilled_engine_failure_is_reported_without_another_request(monkeypatch):
+    upstream = AsyncMock(return_value=make_search_results(
+        ["https://docs.example/a"], unresponsive_engines=[["example engine", "rate limited"]],
+    ))
+    monkeypatch.setattr(searxng, "search", upstream)
     result = await search.search_impl("Python asyncio documentation", num_results=3)
+    upstream.assert_awaited_once()
+    assert len(result["results"]) == 1
     assert result["meta"]["degraded"]
-    assert any("retry" in action.lower() for action in result["meta"]["next_actions"])
 
 
 @pytest.mark.asyncio

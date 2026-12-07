@@ -8,8 +8,6 @@ from trawlr.tools import evidence as evidence_tool
 from trawlr.tools import search as search_tool
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_FETCH_DOCUMENT = "trawlr.extraction.documents.fetch_document"
 PATCH_RERANK = "trawlr.ranking.service.rerank_scored"

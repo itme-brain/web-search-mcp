@@ -1,6 +1,6 @@
 # trawlr
 
-Self-hosted MCP web retrieval for local and hosted LLM agents. Discovery queries free public sources directly.
+Self-hosted MCP web retrieval for local and hosted LLM agents. Search uses a self-hosted SearXNG instance.
 
 What it does:
 
@@ -90,97 +90,31 @@ read more. When a page is blocked, broken, or its domain is gone, `read`
 returns the Internet Archive's latest capture instead, labelled with its
 capture date.
 
-## Config example
+## Configuration
 
-Copy `env.sample` to `.env` and start with the defaults. The top section is all most users need.
+Setup creates `.env` and generates the internal service credentials.
+Use `.env` for local overrides. Compose reads default settings and image
+versions from [docker-compose.yml](docker-compose.yml). See
+[env.sample](env.sample) for the available overrides.
 
-```sh
-cp env.sample .env
-```
+On an existing install, remove copied image pins from `.env` to follow the
+versions in Compose.
 
-Core defaults:
+FastMCP 4 is deliberately pinned to the `4.0.0b1` beta. The server negotiates
+both modern sessionless and legacy session-based MCP transports.
 
-```dotenv
-MCP_HOST_PORT=8002
-REQUEST_TIMEOUT=30
+### Search
 
-RERANK_BACKEND=flashrank
-RERANK_MODEL=ms-marco-MiniLM-L-12-v2
-RERANK_DEVICE=cpu
+The default stack includes SearXNG, Crawl4AI, and Valkey. SearXNG runs on the
+internal Compose network and uses its default engines. The
+[checked-in settings](searxng/config/trawlr.yml) enable JSON responses. The setup
+command generates the signing secret in `.env`.
 
-ENABLE_SEMANTIC_CACHE=1
-```
+Trawlr sends one SearXNG request on a cache miss and ranks the results.
+Use `site:example.org` or the `include_domains` argument to scope a query.
 
-Notes:
-
-- Advanced config options are documented in `env.sample`
-- FastMCP 4 is deliberately pinned to the `4.0.0b1` beta; the server negotiates
-  both modern sessionless and legacy session-based MCP transports
-
-### Direct sources
-
-`search` selects providers using the query and its filters. It broadens
-discovery when the first group underfills.
-
-| Query topic | Providers |
-|---|---|
-| General knowledge | Wikipedia and Wikidata |
-| Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub (issues for error messages), Stack Exchange, and Hacker News |
-| Computing | Stack Exchange sites by topic: Unix & Linux, Ask Ubuntu, Server Fault, Super User, and others |
-| Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
-| Security | OSV.dev advisories by ID (CVE, GHSA, PYSEC, ...) or for a package and version, e.g. `is jinja2 2.4.1 vulnerable` |
-| Packages | PyPI exact package lookup, npm, crates.io; deps.dev for named Go, Maven, NuGet, and RubyGems packages (latest version, licence, advisories, source) |
-| AI and ML | Hugging Face model metadata, arXiv, Crossref (with OpenAlex), GitHub |
-| Science | arXiv, PubMed, Crossref with OpenAlex open-access links and citation counts |
-| News | GDELT and configured publisher RSS 2.0 or Atom feeds |
-| Economics | World Bank Microdata Library and indicator lookup, Data.gov with a free key |
-| Government | World Bank Microdata Library, Data.gov with a free key, SEC EDGAR with a contact email |
-| US law and regulation | Federal Register rules, notices, and executive orders; Congress.gov status for cited bills (`H.R. 1`) with the Data.gov key |
-| Finance | SEC EDGAR with a contact email |
-| Geography | Wikipedia, Wikidata, World Bank Microdata Library, Data.gov with a free key |
-
-Set `SEARCH_CONTACT` to your technical contact email for upstream identification
-and EDGAR access. Set `DATA_GOV_API_KEY` if you have a free Data.gov key; the
-same api.data.gov key also enables Congress.gov bill lookups.
-Set `GITHUB_TOKEN` to raise GitHub's search limit from 10 to 30 requests a
-minute; a fine-grained token with no permissions is enough. Supply
-up to seven comma-separated HTTPS publisher feeds in `SEARCH_RSS_FEEDS` to
-enable general headline searches such as `latest news today`. Choose feeds
-published for your intended use. Headlines use the publisher's publication time
-and a rolling 24-hour window by default. Put dates in the query, such as
-`yesterday's headlines` or `papers published last month`. Calendar periods use
-`SEARCH_TIMEZONE` (UTC by default). Use `read` to open an article.
-[SEC fair access](https://www.sec.gov/about/developer-resources)
-[Data.gov API keys](https://resources.data.gov/catalog-api/)
-[api.data.gov keys](https://api.data.gov/signup/)
-
-The default stack runs MCP, Valkey, and Crawl4AI. For open-web discovery,
-you can run a local YaCy peer and search its shared peer-to-peer index.
-
-```sh
-COMPOSE_PROFILES=yacy YACY_URL=http://yacy:8090 just up
-```
-
-YaCy can fill gaps after direct discovery for searches without a required domain
-or date range. A strong documentation match or enough relevant direct results
-can satisfy the query before YaCy is contacted. Global searches contact other
-YaCy peers. The bundled peer listens on the Compose network and needs time to
-connect on first startup. To use an existing peer, set `YACY_URL` to its base URL
-as seen from `trawlr`.
-
-SearXNG is also available when direct providers and any configured YaCy peer
-leave room for more results within the discovery deadline.
-
-```sh
-COMPOSE_PROFILES=searxng ENABLE_SEARXNG_FALLBACK=1 just up
-```
-
-Use `SEARCH_MODE=searxng` with the same Compose profile to route searches
-through SearXNG. The MCP tools use the caller's query and return retrieved
-evidence for the caller to reason over.
-
-See [retrieval and freshness](docs/retrieval-and-freshness.md) for budgets,
-filter semantics, and provider health.
+See [retrieval and freshness](docs/retrieval-and-freshness.md) for caching and
+date filters.
 
 ## Developer workflows
 
@@ -194,8 +128,8 @@ nix develop --command just smoke --url http://localhost:8002/mcp
 
 ```
 Dockerfile                          MCP server image
-docker-compose.yml                  MCP + Crawl4AI + Valkey, optional YaCy and SearXNG
-env.sample                          default environment variables
+docker-compose.yml                  MCP + SearXNG + Crawl4AI + Valkey
+env.sample                          credential placeholders and optional overrides
 flake.nix                           Nix devshell + deploy/teardown
 justfile                            task runner recipes
 requirements.in / .txt              Python deps (uv-compiled, hash-locked)
@@ -209,11 +143,11 @@ src/
     extraction/                     HTML/text/PDF extraction and provider adapters
     crawling/                       Crawl4AI client and result parsing for page reads
     ranking/                        intent, reranker lifecycle, candidate/passage ranking, source quality
-    discovery/                      direct source adapters, federated routing, SearXNG
+    discovery/                      SearXNG search and site navigation
     presentation/                   Pydantic models, search response shaping, markdown formatters
     tools/                          search, map, and read tool entry points
 searxng/config/
-  settings.yml.template             engine allowlist, weights, safesearch
+  trawlr.yml                        enabled engines and ranking weights
 tests/                              pytest suite
 eval/                               benchmark queries, scorer, live smoke tests
 ```

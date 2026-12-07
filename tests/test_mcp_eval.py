@@ -13,7 +13,7 @@ async def test_benchmark_uses_paired_mcp_requests_and_counts_rendered_evidence()
         structured_content={
             "results": [{"url": "https://docs.example.org/a", "scraped": True,
                          "passages": [{"text": "Short evidence."}]}],
-            "meta": {"retrieval_steps": [{"provider": "searxng"}]},
+            "meta": {"search_backend": "searxng", "retrieval_steps": [{"provider": "searxng"}]},
         },
     )
     clients = {label: AsyncMock() for label in ("direct", "fallback")}
@@ -32,5 +32,5 @@ async def test_benchmark_uses_paired_mcp_requests_and_counts_rendered_evidence()
     assert all(item["top3_usefulness_score"] == item["top10_usefulness_score"] == 1 for item in summaries)
     totals = score._aggregate(summaries)
     assert totals["avg_markdown_bytes"] == len("Short evidence.")
-    assert totals["fallback_attempts"] == 4
+    assert totals["fallback_attempts"] == 0
     assert totals["p95_latency_ms"] >= totals["p50_latency_ms"]

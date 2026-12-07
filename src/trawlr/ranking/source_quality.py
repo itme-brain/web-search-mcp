@@ -183,7 +183,6 @@ def entry_sort_score(
         + content_quality_boost(entry)
         + intent_boost
         + query_entity_boost(query, entry)
-        + entry.get("reference_match", 0.0)
     )
 
 

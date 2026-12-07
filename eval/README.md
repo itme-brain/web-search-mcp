@@ -12,9 +12,9 @@ Start the server and run the bundled cases.
 just eval
 ```
 
-For a paired run, point to two instances that share the same settings except
-for `ENABLE_SEARXNG_FALLBACK`. Use separate cache databases and the same
-egress network. The runner alternates which endpoint gets each query first.
+For a paired run, point to two instances with the search configurations to
+compare. Use separate cache databases and the same egress network. The
+runner alternates which endpoint gets each query first.
 
 ```sh
 just eval --mcp-url http://localhost:8002/mcp --fallback-url http://<second-instance>/mcp --repeats 2

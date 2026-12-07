@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 from tests.conftest import URLS_A, make_search_results
@@ -8,8 +9,6 @@ from trawlr.http import validators
 from trawlr import common
 from trawlr.tools import search as search_tool
 
-
-pytestmark = pytest.mark.usefixtures("searxng_mode")
 
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
@@ -44,62 +43,42 @@ async def test_search_passes_time_range_and_pageno_to_searxng():
     assert params.get("q") == "test"
     assert params.get("time_range") == "week"
     assert params.get("pageno") == 2
-    assert params.get("number_of_results") == 5
-
-
-
-
-# ---------------------------------------------------------------------------
-# Fallback engines are queried when primary coverage is short
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_fallback_engines_used_when_primary_underfills():
-    # Primary engines return one result; fallback provides additional sources.
-    page1 = make_search_results(URLS_A[:1], prefix="P1")
-    page2 = make_search_results(
-        ["https://example.com/p2a", "https://example.com/p2b"], prefix="P2"
-    )
+@pytest.mark.parametrize("status, urls", [(200, []), (200, URLS_A[:1]), (429, [])])
+async def test_search_leaves_engines_to_searxng_and_does_not_retry(monkeypatch, status, urls):
+    requests = []
 
-    async def fake_search(*args, **kwargs):
-        return page1 if kwargs.get("engines") == ("bing", "yandex") else page2
+    def respond(request):
+        requests.append(request)
+        return httpx.Response(status, json=make_search_results(urls))
 
-    search_mock = AsyncMock(side_effect=fake_search)
-    scrape_mock = AsyncMock(return_value={"content": "content", "title": None, "screenshot": None})
-    rerank_mock = AsyncMock(side_effect=_identity_rerank)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    monkeypatch.setattr(searxng.httpx, "AsyncClient", lambda **kwargs: client)
+    result = await search_tool.search_impl(query="test", num_results=3)
 
-    with (
-        patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
-        patch(PATCH_RERANK, rerank_mock),
-    ):
-        result = await search_tool.search_impl(query="test", num_results=3)
-
-    assert search_mock.call_count == 2
-    second_call = search_mock.call_args_list[1]
-    assert second_call[1].get("pageno") == 1
-    assert second_call[1]["engines"] == ("fynd", "wiby")
-    assert result["meta"]["num_results_returned"] == 3
+    request, = requests
+    assert request.method == "GET"
+    assert request.url.path == "/search"
+    assert dict(request.url.params) == {"q": "test", "format": "json", "language": "en"}
+    assert [item["url"] for item in result["results"]] == urls
+    step, = result["meta"]["retrieval_steps"]
+    assert step["provider"] == "searxng"
+    assert step["failed"] == (status == 429)
+    assert result["meta"]["degraded"] == (status == 429)
 
 
 @pytest.mark.asyncio
-async def test_fallback_used_when_candidates_lack_source_diversity():
-    # Multiple URLs on one host do not establish independent source coverage.
-    page1 = make_search_results(URLS_A[:3], prefix="P1")
+async def test_documentation_date_filter_keeps_topic_and_excludes_unknown_dates():
+    upstream = AsyncMock(return_value=make_search_results(URLS_A))
+    with patch(PATCH_SEARCH, upstream):
+        result = await search_tool.search_impl("Python asyncio API documentation", num_results=2, time_range="month")
 
-    search_mock = AsyncMock(return_value=page1)
-    scrape_mock = AsyncMock(return_value={"content": "content", "title": None, "screenshot": None})
-    rerank_mock = AsyncMock(side_effect=_identity_rerank)
-
-    with (
-        patch(PATCH_SEARCH, search_mock),
-        patch(PATCH_SCRAPE, scrape_mock),
-        patch(PATCH_RERANK, rerank_mock),
-    ):
-        await search_tool.search_impl(query="test", num_results=3)
-
-    assert search_mock.call_count == 2
+    upstream.assert_awaited_once()
+    assert result["meta"]["intent"] == "technical_documentation"
+    assert result["results"] == []
+    assert result["meta"]["date_filter"]["excluded_undated"] == len(URLS_A)
 
 
 # ---------------------------------------------------------------------------
@@ -119,11 +98,11 @@ async def test_cache_key_includes_time_range():
         patch(PATCH_RERANK, rerank_mock),
     ):
         await search_tool.search_impl(query="test", num_results=1)
-        assert search_mock.call_count == 2
+        assert search_mock.call_count == 1
 
         # same query, different time_range — should NOT hit cache
         await search_tool.search_impl(query="test", num_results=1, time_range="week")
-        assert search_mock.call_count == 4
+        assert search_mock.call_count == 2
 
 
 # ---------------------------------------------------------------------------

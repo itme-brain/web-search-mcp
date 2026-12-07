@@ -11,8 +11,6 @@ from trawlr.presentation import formatters
 from trawlr.tools import search as search_tool
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
 PATCH_RERANK = "trawlr.ranking.service.rerank_scored"

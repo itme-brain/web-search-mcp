@@ -17,7 +17,7 @@ venv/
 result
 result-*
 
-# Generated at deploy time from settings.yml.template.
+# Legacy local SearXNG settings can contain a signing secret.
 searxng/config/settings.yml
 
 # Generated benchmark output.

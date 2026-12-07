@@ -8,11 +8,10 @@ from datetime import datetime, timezone
 from trawlr import observability
 from trawlr.common import dedup_unresponsive_engines, make_warning
 from trawlr.config import freshness as freshness_config
-from trawlr.config import routing
 from trawlr.config import search as search_config
-from trawlr.config.query_dates import query_window
+from trawlr.config.query_dates import headline_window, query_window
 from trawlr.config.settings import MAX_RESULTS, RERANK_MODEL, settings
-from trawlr.discovery import federation, references, searxng
+from trawlr.discovery import searxng
 from trawlr.discovery.query import site_filter
 from trawlr.http import validators
 from trawlr.presentation import models
@@ -58,10 +57,8 @@ async def search_impl(
     discovery_query, include_domains = site_filter(query, include_domains)
     now = datetime.now(timezone.utc)
     discovery_query, inferred_window = query_window(discovery_query, now=now, zone=settings.search_timezone)
-    search_backend = settings.search_mode
-    headline_window = routing.headline_window(discovery_query) if search_backend == "federated" else None
-    news_search = search_backend == "federated" and routing.is_news_query(discovery_query)
-    time_range = time_range or (headline_window if not inferred_window else None)
+    headline_time_range = headline_window(discovery_query)
+    time_range = time_range or (headline_time_range if not inferred_window else None)
     window = freshness_config.rolling_window(time_range, now) if time_range else inferred_window
     freshness_policy = freshness_config.policy_for(time_range, window=window, now=now)
     source_types = source_quality.normalize_source_types(source_types)
@@ -71,7 +68,6 @@ async def search_impl(
     ) or 1800
     started = time.monotonic()
     warnings: list[dict] = []
-    degraded = False
     timings_ms = {
         "search": 0, "candidate_rerank": 0,
         "scrape": 0, "semantic": 0, "rerank": 0, "total": 0,
@@ -82,40 +78,29 @@ async def search_impl(
     search_queries = [discovery_query]
     candidate_budget = search_config.candidate_budget(num_results)
     news_next_actions = ["Use read with a publisher or article URL for more news coverage."]
-    if headline_window and window and window.includes_older_dates(now):
+    if headline_time_range and window and window.includes_older_dates(now):
         news_next_actions = ["Try a publisher archive or an article URL from the requested dates."]
 
     search_started = time.monotonic()
     retrieval_steps: list[dict] = []
-    unresponsive_engines: list = []
-    if search_backend == "searxng":
-        results, unresponsive_engines, search_warnings, search_degraded = await searxng.collect_candidates(
-            search_query=discovery_query if inferred_window else query, candidate_budget=candidate_budget,
-            time_range=time_range, language=language,
-            include_domains=include_domains, exclude_domains=exclude_domains, source_types=source_types,
-            freshness_policy=freshness_policy, intent_name=intent_profile.name,
-            requested_results=num_results, retrieval_steps=retrieval_steps,
-        )
-    else:
-        results, retrieval_steps, search_warnings, search_degraded = await federation.collect(
-            discovery_query, intent=intent_profile.name,
-            language=language, time_range=time_range, include_domains=include_domains,
-            exclude_domains=exclude_domains, source_types=source_types, candidate_budget=candidate_budget,
-            requested=num_results, max_age=freshness_policy.search_max_age_seconds, date_window=window, now=now,
-        )
+    upstream_query = discovery_query
+    if len(include_domains) == 1:
+        upstream_query = f"{upstream_query} site:{include_domains[0]}"
+    results, unresponsive_engines, search_warnings, degraded = await searxng.collect_candidates(
+        search_query=upstream_query, candidate_budget=candidate_budget,
+        time_range=time_range, language=language,
+        include_domains=include_domains, exclude_domains=exclude_domains, source_types=source_types,
+        freshness_policy=freshness_policy, retrieval_steps=retrieval_steps,
+    )
     warnings.extend(search_warnings)
-    degraded = degraded or search_degraded
-    results = results[:candidate_budget]
-    exact_reference = any(map(references.strong_match, results))
-
-    for engine, reason in dedup_unresponsive_engines(unresponsive_engines):
+    engine_failures = dedup_unresponsive_engines(unresponsive_engines)
+    for engine, reason in engine_failures:
         detail = f"{engine}: {reason}" if reason else engine
         warnings.append(make_warning("engine_unresponsive", "searxng", detail))
 
     timings_ms["search"] = int((time.monotonic() - search_started) * 1000)
 
-    candidate_rank_degraded = False
-    if not headline_window:
+    if not headline_time_range:
         outside_window = []
         if window:
             candidates = []
@@ -137,17 +122,13 @@ async def search_impl(
 
     entries = search_results.discovery_entries(results)
 
-    if not news_search and not exact_reference:
+    if entries and freshness_policy.allow_unverified_memory:
         semantic_started = time.monotonic()
-        semantic_hits = await search_memory.merge_entries(
-            entries=entries, results=results, query=discovery_query,
-            max_passages=max_passages, source_types=source_types,
-            include_domains=include_domains, exclude_domains=exclude_domains,
-            freshness_policy=freshness_policy,
-        )
+        semantic_hits = await search_memory.enrich_entries(entries, query=discovery_query, max_passages=max_passages)
         timings_ms["semantic"] = int((time.monotonic() - semantic_started) * 1000)
 
     if not entries:
+        degraded = degraded or bool(engine_failures)
         response = search_results.empty_response(
             request_id=request_id, query=query, window=window,
             include_domains=include_domains, exclude_domains=exclude_domains,
@@ -156,9 +137,9 @@ async def search_impl(
             search_queries=search_queries, source_types=source_types,
             degraded=degraded, warnings=warnings, timings_ms=timings_ms,
             started=started, intent_name=intent_profile.name,
-            search_backend=search_backend, retrieval_steps=retrieval_steps,
+            search_backend="searxng", retrieval_steps=retrieval_steps,
         )
-        if news_search:
+        if headline_time_range:
             response["meta"]["next_actions"] = news_next_actions
         observability.observe_tool_response("search", response)
         log.info("request_id=%s query=%r results=0 degraded=%s", request_id, query, degraded)
@@ -174,9 +155,9 @@ async def search_impl(
                 "An empty result set does not imply there are no recent sources on the web.",
             ))
 
-    if headline_window:
+    if headline_time_range:
         ranked_entry_idxs = list(range(min(num_results, len(entries))))
-        entry_chunks, chunk_count, rank_degraded = {}, 0, False
+        entry_chunks, chunk_count = {}, 0
     else:
         rerank_started = time.monotonic()
         ranked_entry_idxs, entry_chunks, chunk_count, rank_degraded, _ = await search_ranking.rank_passages(
@@ -192,15 +173,11 @@ async def search_impl(
         entries=entries,
         entry_chunks=entry_chunks,
     )
-    if len(structured_results) >= num_results and search_degraded:
-        degraded = candidate_rank_degraded or rank_degraded
-    elif len(structured_results) < num_results and any(
-        w.get("type") in {"search_failed", "provider_skipped"} for w in warnings
-    ):
+    if len(structured_results) < num_results and engine_failures:
         degraded = True
 
     next_actions = evidence.next_actions(degraded, structured_results)
-    if (headline_window and next_actions) or (news_search and not structured_results):
+    if headline_time_range and next_actions:
         next_actions = news_next_actions
 
     response = {
@@ -223,7 +200,7 @@ async def search_impl(
             "max_chars_per_result": max_chars_per_result,
             "search_queries": search_queries,
             "source_types": source_types,
-            "search_backend": search_backend,
+            "search_backend": "searxng",
             "retrieval_steps": retrieval_steps,
             "reranker": {"name": RERANK_NAME, "model": RERANK_MODEL},
             "semantic_hits": semantic_hits,

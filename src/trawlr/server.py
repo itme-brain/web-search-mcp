@@ -17,14 +17,12 @@ from starlette.responses import JSONResponse, PlainTextResponse
 from trawlr.http import policy as http_policy
 from trawlr.storage import cache
 from trawlr import __version__, observability
-from trawlr.discovery.federation import provider_health
 from trawlr.storage import semantic
 from trawlr.config.settings import (
     CRAWL4AI_URL,
     MAX_RESULTS,
     RERANK_MODEL,
     SEARXNG_URL,
-    settings,
 )
 from trawlr.ranking.service import RERANK_NAME
 from trawlr.presentation.formatters import (
@@ -162,7 +160,7 @@ async def health(_: Request) -> JSONResponse:
     return JSONResponse({
         "status": "ok",
         "reranker": {"name": RERANK_NAME, "model": RERANK_MODEL},
-        "discovery": {"mode": settings.search_mode, "providers": provider_health()},
+        "discovery": {"mode": "searxng"},
     })
 
 
@@ -225,15 +223,12 @@ async def prometheus_metrics(_: Request) -> PlainTextResponse:
 
 @mcp.custom_route("/ready", methods=["GET"])
 async def ready(_: Request) -> JSONResponse:
-    crawl4ai, valkey_ok = await asyncio.gather(
-        _probe_dependency(f"{CRAWL4AI_URL}/health"), cache.ping(),
+    crawl4ai, valkey_ok, searxng = await asyncio.gather(
+        _probe_dependency(f"{CRAWL4AI_URL}/health"), cache.ping(), _probe_dependency(f"{SEARXNG_URL}/healthz"),
     )
     valkey = {"status": "ok"} if valkey_ok else {"status": "error"}
-    discovery = {"mode": settings.search_mode, "providers": provider_health()}
-    ready_ok = crawl4ai["status"] == "ok" and valkey_ok
-    if settings.search_mode == "searxng":
-        discovery["searxng"] = await _probe_dependency(f"{SEARXNG_URL}/healthz")
-        ready_ok = ready_ok and discovery["searxng"]["status"] == "ok"
+    discovery = {"mode": "searxng", "searxng": searxng}
+    ready_ok = crawl4ai["status"] == "ok" and valkey_ok and searxng["status"] == "ok"
     payload = {
         "status": "ok" if ready_ok else "degraded",
         "dependencies": {

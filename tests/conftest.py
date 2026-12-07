@@ -45,7 +45,7 @@ if "trafilatura" not in sys.modules:
 # Import trawlr only after the dependency stubs above are in place.
 from trawlr.storage import cache  # noqa: E402
 from trawlr import server  # noqa: E402
-from trawlr.tools import search as search_tool  # noqa: E402
+from trawlr.discovery import searxng  # noqa: E402
 
 server_app = server.mcp
 
@@ -117,6 +117,12 @@ def _no_live_public_fetches():
 
 
 @pytest.fixture(autouse=True)
+def _no_live_searxng(monkeypatch):
+    """Unit tests patch SearXNG responses without reaching a running service."""
+    monkeypatch.setattr(searxng, "SEARXNG_URL", "http://127.0.0.1:1")
+
+
+@pytest.fixture(autouse=True)
 def fake_dns(monkeypatch):
     """Resolve every hostname to one public IP so tests never touch real DNS.
 
@@ -152,9 +158,3 @@ async def _fake_valkey():
         await fake.flushall()
         await fake.aclose()
         cache.set_client(None)
-
-
-@pytest.fixture
-def searxng_mode(monkeypatch):
-    """Run search through SEARCH_MODE=searxng so tests can stub one upstream call."""
-    monkeypatch.setattr(search_tool.settings, "search_mode", "searxng")

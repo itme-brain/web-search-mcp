@@ -4,7 +4,6 @@ import re
 from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
-from trawlr.config import routing
 from trawlr.config.freshness import DateWindow
 
 _MONTHS = (
@@ -32,6 +31,24 @@ _CONNECTOR = re.compile(r"\b(?:(?:on|for|from|during|in)\s+(?:the|between)|on|fo
 _DATED_SOURCE = re.compile(r"\b(?:posted|published|released|announced|articles|posts|releases|papers)\s*$", re.IGNORECASE)
 _RANK_REQUEST = re.compile(r"\b(?:top|best|latest|recent)\b", re.IGNORECASE)
 _UNIT_DAYS = {"day": 1, "week": 7, "month": 30, "year": 365}
+_NEWS_TERMS = {"news", "headline", "headlines"}
+_HEADLINE_WORDS = _NEWS_TERMS | {
+    "a", "breaking", "current", "find", "for", "get", "give", "global", "happening", "in",
+    "international", "latest", "me", "month", "of", "on", "recent", "search", "show", "stories",
+    "the", "this", "today", "todays", "top", "update", "updates", "week", "whats", "world",
+}
+
+
+def headline_window(query: str) -> str | None:
+    """Recognize requests for a general news roundup and infer its window."""
+    words = set(re.findall(r"[^\W_]+(?:-[^\W_]+)*", query.casefold().replace("'", "").replace("’", "")))
+    if not words & _NEWS_TERMS or words - _HEADLINE_WORDS:
+        return None
+    if "month" in words:
+        return "month"
+    if "week" in words:
+        return "week"
+    return "day"
 
 
 def _calendar(label: str, start: date, end: date | None, zone: ZoneInfo) -> DateWindow:
@@ -97,7 +114,7 @@ def query_window(query: str, *, now: datetime, zone: ZoneInfo) -> tuple[str, Dat
             subject = prefix[:connector.start()] if connector else prefix
             clean = " ".join(f"{subject} {suffix}".split()).strip(" ,:;–—")
             if (pattern is _ABSOLUTE or quoted) and not (
-                routing.headline_window(clean) or _DATED_SOURCE.search(subject)
+                headline_window(clean) or _DATED_SOURCE.search(subject)
                 or _RANK_REQUEST.search(clean)
                 or (connector and connector[0].lower().split()[0] in {"from", "during", "between"})
             ):

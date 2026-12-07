@@ -1,7 +1,6 @@
 from trawlr.config.search import candidate_budget
 from trawlr.ranking.intent import classify
-from trawlr.ranking.terms import query_terms
-from trawlr.discovery.federation import interleave as _interleave_result_groups
+from trawlr.ranking import source_quality
 import pytest
 
 
@@ -27,31 +26,14 @@ def test_comparison_intent_precedes_product_keywords():
     assert profile.name == "comparison"
 
 
-def test_provider_terms_drop_query_modifiers():
-    assert query_terms("What are current best practices for microservices architecture?") == [
-        "microservices", "architecture",
-    ]
-
-
-def test_candidate_merge_fairly_represents_provider_groups():
-    groups = [
-        [{"url": f"https://broad.example/{i}"} for i in range(10)],
-        [{"url": f"https://subject.example/{i}"} for i in range(10)],
-        [{"url": f"https://official.example/{i}"} for i in range(10)],
-    ]
-
-    bounded = _interleave_result_groups(groups)[:6]
-
-    assert [result["url"] for result in bounded] == [
-        "https://broad.example/0",
-        "https://subject.example/0",
-        "https://official.example/0",
-        "https://broad.example/1",
-        "https://subject.example/1",
-        "https://official.example/1",
-    ]
-
-
 def test_candidate_pool_is_larger_than_final_result_budget():
     assert candidate_budget(3) > 3
     assert candidate_budget(8) > 8
+
+
+@pytest.mark.parametrize("url", [
+    "https://superuser.com/questions/1", "https://serverfault.com/questions/1",
+    "https://askubuntu.com/questions/1", "https://unix.stackexchange.com/questions/1",
+])
+def test_network_sites_classify_as_qa(url):
+    assert source_quality.source_type(url) == "qa"

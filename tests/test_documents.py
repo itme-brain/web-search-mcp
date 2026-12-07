@@ -14,8 +14,6 @@ from trawlr.extraction import file_types
 from trawlr.storage import pages
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
 PATCH_EXTRACT_URL_DOCUMENT = "trawlr.extraction.documents._extract_url_document"
 
 

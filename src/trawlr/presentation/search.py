@@ -18,15 +18,12 @@ def discovery_entries(results: list[dict]) -> list[dict]:
         metadata = {}
         if date := freshness_config.normalized_source_date(result.get("publishedDate") or result.get("published_date")):
             metadata["date"] = date
-        if version := result.get("reference_version"):
-            metadata["reference_version"] = version
         entries.append({
             "title": result.get("title") or result.get("url", ""),
             "url": result.get("url", ""),
             "content": result.get("content") or "",
             "scraped": False,
             "metadata": metadata,
-            **({"reference_match": result["reference_match"]} if "reference_match" in result else {}),
             **({"provider": result["provider"]} if result.get("provider") else {}),
         })
     return entries

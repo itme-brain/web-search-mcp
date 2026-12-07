@@ -8,9 +8,6 @@ from trawlr.storage import evidence
 from trawlr.tools.evidence import read_evidence_impl
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
-
 @pytest.mark.asyncio
 async def test_document_and_chunk_ids_are_stable_for_identical_content():
     kwargs = {

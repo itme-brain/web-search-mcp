@@ -108,7 +108,6 @@ class EvidenceReadResponseModel(StrictModel):
 
 class RetrievalStepModel(StrictModel):
     query: str
-    engines: list[str] = []
     provider: str | None = None
     error: str | None = None
     page: int

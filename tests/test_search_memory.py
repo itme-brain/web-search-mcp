@@ -7,9 +7,6 @@ from trawlr.storage.memory import remember_document
 from trawlr.tools import search as search_tool
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
-
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
 PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
@@ -36,12 +33,13 @@ async def test_search_memory_indexes_a_full_read_document():
 @pytest.mark.parametrize(
     "domain_filters",
     [
+        {},
         {"include_domains": ["docs.python.org"]},
         {"exclude_domains": ["danielputtick.com"]},
     ],
 )
 @pytest.mark.asyncio
-async def test_semantic_memory_respects_domain_filters(domain_filters):
+async def test_semantic_memory_cannot_add_urls_to_search(domain_filters):
     live_url = "https://docs.python.org/3/library/asyncio.html"
     semantic_hit = {
         "url": "https://www.danielputtick.com/writing/asyncio-basics.html",
@@ -82,3 +80,19 @@ async def test_semantic_memory_respects_domain_filters(domain_filters):
     assert {
         result["domain"] for result in response["results"]
     } == {"docs.python.org"}
+
+
+@pytest.mark.asyncio
+async def test_semantic_memory_can_enrich_an_existing_searxng_result():
+    url = "https://docs.python.org/3/library/asyncio.html"
+    text = "A saved passage explains Python asyncio TaskGroup cancellation."
+    with (
+        patch(PATCH_SEARCH, AsyncMock(return_value=make_search_results([url]))),
+        patch("trawlr.storage.semantic.search", AsyncMock(return_value=[{"url": url, "text": text}])),
+    ):
+        response = await search_tool.search_impl("python asyncio taskgroup", num_results=1)
+    result = response["results"][0]
+    assert result["url"] == url
+    assert result["provider"] == "searxng"
+    assert result["retrieval_source"] == "semantic_memory"
+    assert result["passages"][0]["text"] == text

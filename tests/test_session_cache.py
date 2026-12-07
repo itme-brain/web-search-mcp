@@ -7,8 +7,6 @@ from tests.conftest import SCRAPE_CONTENT, URLS_A, URLS_B, make_search_results
 from trawlr.tools import search as search_tool
 
 
-pytestmark = pytest.mark.usefixtures("searxng_mode")
-
 PATCH_SEARCH = "trawlr.discovery.searxng.search"
 PATCH_SCRAPE = "trawlr.storage.pages.scrape_page"
 PATCH_RERANK = "trawlr.ranking.service.rerank_scored"
@@ -113,7 +111,7 @@ async def test_searxng_cache_key_includes_num_results():
     search_mock = AsyncMock(
         side_effect=[
             make_search_results(["https://example.com/one"]),
-            make_search_results(URLS_A),
+            make_search_results([*URLS_A, "https://another.example/extra"]),
         ]
     )
     scrape_mock = _make_scrape_mock()
@@ -125,10 +123,10 @@ async def test_searxng_cache_key_includes_num_results():
         patch(PATCH_RERANK, rerank_mock),
     ):
         small = await search_tool.search_impl("cached query", num_results=1)
-        large = await search_tool.search_impl("cached query", num_results=3)
+        large = await search_tool.search_impl("cached query", num_results=4)
 
     assert len(small["results"]) == 1
-    assert len(large["results"]) == 3
+    assert len(large["results"]) == 4
     assert search_mock.await_count == 2
 
 
@@ -175,24 +173,18 @@ async def test_concurrent_searches_single_flight_to_searxng():
         search_gate.set()
         await asyncio.gather(task_a, task_b)
 
-    # Two concurrent callers share one upstream call for each candidate-pool page.
-    assert call_count == 2
+    assert call_count == 1
 
 
 @pytest.mark.asyncio
-async def test_searxng_cache_ignores_filter_changes(patched_backends):
-    """Same query with different domain filters: SearXNG hit, no refetch.
-
-    The whole point of dropping filters from the cache key — filter
-    variations don't thrash the upstream call.
-    """
+async def test_searxng_cache_distinguishes_a_scoped_query(patched_backends):
     await search_tool.search_impl("fixed query", num_results=3)
     patched_backends["search"].reset_mock()
     await search_tool.search_impl(
         "fixed query", num_results=3,
         include_domains=["example.com"],
     )
-    patched_backends["search"].assert_not_called()
+    assert patched_backends["search"].await_args.args[0] == "fixed query site:example.com"
 
 
 @pytest.mark.asyncio
@@ -222,7 +214,7 @@ async def test_query_cache_miss_on_different_query_triggers_fresh_pipeline():
 
         await search_tool.search_impl("different query", num_results=3)
 
-    assert search_mock.call_count == 2
+    search_mock.assert_awaited_once()
     scrape_mock.assert_not_awaited()
     assert rerank_mock.call_count == 2
 
@@ -273,7 +265,7 @@ async def test_tool_works_without_session_context():
 
     assert result["query"] == "direct call"
     assert result["results"][0]["url"] == "https://example.com/a1"
-    assert search_mock.call_count == 2
+    search_mock.assert_awaited_once()
 
 
 @pytest.mark.asyncio

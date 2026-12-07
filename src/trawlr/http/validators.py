@@ -4,7 +4,7 @@ import asyncio
 import fnmatch
 import ipaddress
 import socket
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from trawlr.http import urls as url_utils
 
@@ -44,6 +44,26 @@ def validate_positive_int(name: str, value: int, *, maximum: int) -> int:
     if value > maximum:
         raise ValueError(f"{name} must be <= {maximum}")
     return value
+
+
+def is_public_http_url(value: object) -> bool:
+    """Check a candidate URL and its literal address without resolving DNS."""
+    if not isinstance(value, str) or len(value) > 4096 or any(char.isspace() for char in value):
+        return False
+    try:
+        parsed = urlsplit(value)
+        host = (parsed.hostname or "").rstrip(".").lower()
+        if (
+            parsed.scheme not in {"http", "https"} or not host or parsed.username is not None
+            or parsed.port not in {None, 80, 443} or host.endswith((".localhost", ".local", ".internal"))
+        ):
+            return False
+        try:
+            return not is_blocked_ip(ipaddress.ip_address(host))
+        except ValueError:
+            return "." in host
+    except ValueError:
+        return False
 
 
 def validate_urls(values: list[str], *, maximum: int) -> list[str]:

@@ -5,9 +5,7 @@ import logging
 
 from trawlr.common import diversify_ranked_entries, make_warning
 from trawlr.config.settings import MIN_RELEVANCE_SCORE
-from trawlr.discovery import references
 from trawlr.extraction import text_utils
-from trawlr.http import urls
 from trawlr.ranking import evidence
 from trawlr.ranking import intent as intent_module
 from trawlr.ranking import service as ranking_service
@@ -17,29 +15,13 @@ from trawlr.ranking.service import RERANK_NAME
 log = logging.getLogger("trawlr")
 
 
-async def has_candidate_coverage(
-    query: str, results: list[dict], *, minimum: int, domain_limit: int,
-) -> bool:
-    """Check whether relevant snippets cover the requested count and domains."""
-    if len(results) < minimum:
-        return False
-    documents = ["\n".join((result.get("title", ""), result.get("content", ""))) for result in results]
-    try:
-        scores = await ranking_service.rerank_scored(query, documents)
-    except Exception:
-        return False
-    relevant = [results[index] for index, score in scores if score >= MIN_RELEVANCE_SCORE]
-    domains = {urls.domain_from_url(result.get("url", "")) for result in relevant}
-    return len(relevant) >= minimum and len(domains) >= domain_limit
-
-
 async def rank_candidates(
     query: str,
     results: list[dict],
     intent_profile: intent_module.IntentProfile,
     warnings: list[dict],
 ) -> tuple[list[dict], bool]:
-    """Rerank title/snippet candidates before selecting pages to scrape."""
+    """Rerank candidates using titles, snippets, and URLs."""
     if not results:
         return [], False
     documents = [
@@ -124,14 +106,13 @@ async def rank_passages(
         filtered_idxs = []
         for eidx in ranked_entry_idxs:
             score = entry_best.get(eidx)
-            if score is not None and score < MIN_RELEVANCE_SCORE and not references.strong_match(entries[eidx]):
+            if score is not None and score < MIN_RELEVANCE_SCORE:
                 noise_count += 1
                 continue
             filtered_idxs.append(eidx)
         ranked_entry_idxs = filtered_idxs
         if noise_count:
             warnings.append(make_warning("low_relevance_filtered", RERANK_NAME, f"{noise_count} result(s) dropped below relevance threshold"))
-    ranked_entry_idxs.sort(key=lambda idx: references.strong_match(entries[idx]), reverse=True)
     ranked_entry_idxs = source_quality.diversify_by_source_type(
         diversify_ranked_entries(ranked_entry_idxs, entries), entries
     )[:num_results]

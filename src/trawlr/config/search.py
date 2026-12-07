@@ -4,7 +4,7 @@ from trawlr.http import validators
 from trawlr.config.settings import MAX_CANDIDATES
 
 def candidate_budget(num_results: int) -> int:
-    """Return a broad pre-scrape pool independent of the output budget."""
+    """Allow more candidates for ranking than the final result count."""
     return min(max(num_results * 4, 12), MAX_CANDIDATES)
 
 

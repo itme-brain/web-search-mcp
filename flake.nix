@@ -47,17 +47,7 @@
               exit 1
             fi
 
-            if [[ ! -f .env ]]; then
-              echo "info: no .env found — copying env.sample" >&2
-              cp env.sample .env
-            fi
-
-            if [[ ! -f searxng/config/settings.yml ]]; then
-              echo "info: rendering searxng/config/settings.yml with a random secret_key" >&2
-              sed "s|ultrasecretkey|$(openssl rand -hex 32)|" \
-                searxng/config/settings.yml.template \
-                > searxng/config/settings.yml
-            fi
+            just setup
 
             # Regenerate the pip lock if the source is newer. Keeps the
             # committed lockfile aligned with requirements.in without
