@@ -5,7 +5,7 @@ from typing import Literal
 
 Category = Literal[
     "general", "programming", "packages", "ai", "science", "news",
-    "economics", "government", "finance", "geography", "discussion", "security",
+    "economics", "government", "finance", "geography", "discussion", "security", "computing",
 ]
 
 _CATEGORY_TERMS: dict[Category, set[str]] = {
@@ -22,6 +22,12 @@ _CATEGORY_TERMS: dict[Category, set[str]] = {
         "cve", "cves", "vulnerable", "vulnerability", "vulnerabilities", "advisory", "advisories",
         "exploit", "exploits", "osv", "ghsa", "security",
     },
+}
+_CATEGORY_TERMS["computing"] = {
+    "ubuntu", "linux", "unix", "bash", "zsh", "shell", "systemd", "cron", "ssh", "debian", "fedora", "nixos",
+    "nginx", "apache", "haproxy", "iptables", "firewall", "dhcp", "raid", "zfs", "proxmox",
+    "windows", "macos", "bios", "uefi", "usb", "ssd", "bluetooth", "wifi", "laptop", "excel", "powershell",
+    "latex", "tikz", "overleaf",
 }
 SECURITY_TERMS = frozenset(_CATEGORY_TERMS["security"])
 ADVISORY_ID = re.compile(

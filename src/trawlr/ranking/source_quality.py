@@ -24,6 +24,7 @@ _SOCIAL_DOMAINS = {
 }
 
 _FORUM_DOMAINS = {"news.ycombinator.com"}
+_QA_DOMAINS = {"superuser.com", "serverfault.com", "askubuntu.com"}
 
 _QUERY_ENTITY_STOPWORDS = frozenset({
     "about", "and", "async", "between", "compare", "comparison", "differences",
@@ -78,7 +79,7 @@ def source_type(url: str) -> str:
         return "official_docs"
     if any(part in domain for part in ("lists.", "mail.", "mailman", "groups.google")):
         return "mailing_list"
-    if "stackoverflow.com" in domain or "stackexchange.com" in domain:
+    if "stackoverflow.com" in domain or "stackexchange.com" in domain or domain in _QA_DOMAINS:
         return "qa"
     if domain in _FORUM_DOMAINS:
         return "forum"

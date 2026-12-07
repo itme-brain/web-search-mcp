@@ -91,8 +91,13 @@ at least five comments, where a fix is usually discussed, and error reports also
 route to the programming providers when they contain no programming keyword.
 GitHub allows 10 unauthenticated searches a minute; an optional `GITHUB_TOKEN`
 (a fine-grained token with no permissions is enough) raises that to 30.
-Stack Exchange searches Stack Overflow,
-and Hugging Face searches model repositories. Hacker News searches stories through
+Stack Exchange sends each search to one site: the
+one a `site:` scope names, otherwise the site whose topic words the query uses
+most (Unix & Linux, Ask Ubuntu, Server Fault, Super User, Mathematics, Cross
+Validated, Information Security, Database Administrators, TeX, Data Science),
+falling back to Stack Overflow. Desktop, server, and shell questions route to it
+even without programming keywords. The anonymous quota is 300 requests a day per
+IP. Hugging Face searches model repositories. Hacker News searches stories through
 Algolia, keeps those with at least three comments, and links each result to its
 discussion page. Data.gov returns catalog metadata.
 EDGAR availability depends on the SEC's access rules for the deployment's

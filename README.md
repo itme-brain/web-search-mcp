@@ -126,7 +126,8 @@ discovery when the first group underfills.
 | Query topic | Providers |
 |---|---|
 | General knowledge | Wikipedia and Wikidata |
-| Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub, Stack Overflow, and Hacker News |
+| Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub (issues for error messages), Stack Exchange, and Hacker News |
+| Computing | Stack Exchange sites by topic: Unix & Linux, Ask Ubuntu, Server Fault, Super User, and others |
 | Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
 | Security | OSV.dev advisories by ID (CVE, GHSA, PYSEC, ...) or for a package and version, e.g. `is jinja2 2.4.1 vulnerable` |
 | Packages | PyPI exact package lookup, npm, crates.io |

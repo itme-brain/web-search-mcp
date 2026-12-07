@@ -8,6 +8,7 @@ from urllib.parse import quote
 from trawlr.config import routing
 from trawlr.config.settings import settings
 from trawlr.discovery.provider import Provider, ProviderError, plain_text
+from trawlr.http import validators
 
 
 def _wiki_language(language: str | None) -> str:
@@ -132,16 +133,55 @@ class GitHub(Provider):
         return results
 
 
+# Stack Exchange site -> (domain, topic words). One request per search goes to
+# the best-matching site; the anonymous quota is 300 requests a day per IP.
+STACK_EXCHANGE_SITES: dict[str, tuple[str, frozenset[str]]] = {
+    "stackoverflow": ("stackoverflow.com", frozenset()),
+    "askubuntu": ("askubuntu.com", frozenset({"ubuntu", "kubuntu", "xubuntu", "apt", "snap", "snapd", "ppa"})),
+    "unix": ("unix.stackexchange.com", frozenset({
+        "linux", "unix", "bash", "zsh", "shell", "posix", "grep", "sed", "awk", "systemd", "cron", "crontab",
+        "chmod", "chown", "ssh", "tmux", "debian", "fedora", "arch", "nixos", "freebsd", "kernel", "fstab",
+    })),
+    "serverfault": ("serverfault.com", frozenset({
+        "nginx", "apache", "httpd", "haproxy", "iptables", "nftables", "firewall", "dhcp", "dns", "bind9",
+        "postfix", "raid", "lvm", "zfs", "kvm", "proxmox", "vmware", "ldap", "sysadmin",
+    })),
+    "superuser": ("superuser.com", frozenset({
+        "windows", "macos", "bios", "uefi", "usb", "ssd", "hdd", "bluetooth", "wifi", "laptop", "monitor",
+        "keyboard", "excel", "outlook", "powershell", "chrome", "firefox", "router",
+    })),
+    "math": ("math.stackexchange.com", frozenset({"integral", "derivative", "theorem", "proof", "eigenvalue", "matrix", "calculus"})),
+    "stats": ("stats.stackexchange.com", frozenset({"regression", "variance", "bayesian", "p-value", "anova", "statistics", "statistical"})),
+    "security": ("security.stackexchange.com", frozenset({"xss", "csrf", "tls", "encryption", "pentest", "malware", "hashing"})),
+    "dba": ("dba.stackexchange.com", frozenset({"dba", "replication", "deadlock", "vacuum", "innodb", "postgresql", "mysql"})),
+    "tex": ("tex.stackexchange.com", frozenset({"latex", "tikz", "bibtex", "biblatex", "overleaf", "pdflatex"})),
+    "datascience": ("datascience.stackexchange.com", frozenset({"datascience", "pandas", "scikit-learn", "sklearn", "keras"})),
+}
+
+
 class StackExchange(Provider):
     name = "stackexchange"
-    categories = ("programming",)
-    domains = ("stackoverflow.com",)
+    categories = ("programming", "computing")
+    domains = tuple(domain for domain, _ in STACK_EXCHANGE_SITES.values())
     source_types = ("qa",)
     filters = ("time_range",)
     min_interval = 4
 
+    def site(self, request) -> str:
+        """Pick the scoped site, else the one whose topic words the query uses most."""
+        for site, (domain, _) in STACK_EXCHANGE_SITES.items():
+            if any(validators.match_domain(domain, [host]) for host in request.include_domains):
+                return site
+        words = set(re.findall(r"[\w-]+", request.query.casefold()))
+        scores = {site: len(words & topics) for site, (_, topics) in STACK_EXCHANGE_SITES.items()}
+        best = max(scores, key=scores.get)
+        return best if scores[best] else "stackoverflow"
+
+    def cache_key(self, request):
+        return (*super().cache_key(request), self.site(request))
+
     async def search(self, client, request):
-        params = {"q": request.query, "site": "stackoverflow", "pagesize": request.limit, "sort": "relevance"}
+        params = {"q": request.query, "site": self.site(request), "pagesize": request.limit, "sort": "relevance"}
         if request.cutoff:
             params["fromdate"] = int(request.cutoff.timestamp())
         if request.inclusive_end:
