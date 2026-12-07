@@ -1,5 +1,6 @@
 """Local and provider-backed document extraction."""
 
+import logging
 import mimetypes
 
 import httpx
@@ -11,12 +12,16 @@ from trawlr.config.settings import (
 from trawlr.crawling.operations import scrape_page
 from trawlr.extraction.file_types import content_type_without_charset, guess_file_type
 from trawlr.extraction.pdf import extract_pdf_document
-from trawlr.extraction.providers import wikimedia
+from trawlr.extraction.providers import wayback, wikimedia
 from trawlr.extraction.blocks import block_diagnostic
 from trawlr.http import policy as http_policy
-from trawlr.http import public
+from trawlr.http import public, validators
 from trawlr.storage.cache import KVCache
 from trawlr.storage.pages import page_entry, page_get, page_set
+
+log = logging.getLogger("trawlr")
+
+
 async def _head_content_type(url: str) -> str | None:
     try:
         async with public.open_stream(
@@ -139,38 +144,85 @@ async def _extract_text_document(url: str, file_type: str) -> dict:
         }
 
 
+def _error_document(url: str, file_type: str, content_type: str | None, error: str) -> dict:
+    return {
+        "status": "error",
+        "url": url,
+        "content_type": content_type,
+        "file_type": file_type,
+        "title": None,
+        "content": "",
+        "total_chars": 0,
+        "metadata": {},
+        "error": error,
+    }
+
+
+async def _extract(url: str) -> tuple[dict, bool]:
+    """Detect the file type and extract `url`.
+
+    Returns the document and whether an archived copy may stand in when it
+    failed. Never for unsafe targets (a redirect or browser landing in private
+    address space) or oversized bodies: an archive copy would not change those.
+    """
+    file_type = "unknown"
+    content_type = None
+    try:
+        file_type, content_type = await _detect_file_type(url)
+        if file_type == "html":
+            document = await _extract_web_document(url)
+            unsafe = (document.get("metadata") or {}).get("diagnostic") == "unsafe_target"
+            return document, not unsafe
+        if file_type == "pdf":
+            return await extract_pdf_document(url, content_type), True
+        if file_type in _LOCAL_EXTRACT_TYPES:
+            return await _extract_text_document(url, file_type), True
+        return _unsupported_file_document(url, file_type, content_type), False
+    except Exception as exc:
+        archivable = not isinstance(exc, (validators.UnsafeTargetError, public.ResponseTooLarge))
+        return _error_document(url, file_type, content_type, str(exc)), archivable
+
+
+async def fetch_archived_document(url: str, *, live_error: str | None) -> dict | None:
+    """Return the Internet Archive's latest capture of `url`, labelled as archived.
+
+    Archived copies are never written to the shared page cache, so later
+    searches and reads still try the live page first.
+    """
+    try:
+        snapshot = await wayback.closest_snapshot(url)
+    except (httpx.HTTPError, ValueError) as exc:
+        log.info("wayback lookup failed url=%s err=%s", url, exc)
+        return None
+    if snapshot is None:
+        return None
+    document, _ = await _extract(snapshot.raw_url)
+    if document["status"] != "ok":
+        log.info("wayback snapshot unreadable url=%s snapshot=%s", url, snapshot.view_url)
+        return None
+    metadata = {
+        key: value for key, value in (document.get("metadata") or {}).items() if key != "final_url"
+    }
+    metadata.update(
+        source="wayback", archived_at=snapshot.archived_at, archive_url=snapshot.view_url,
+        live_error=(live_error or "")[:500] or None,
+    )
+    return {**document, "url": url, "metadata": metadata, "cached": False}
+
+
 async def fetch_document(url: str, cache: KVCache) -> dict:
-    """Fetch or reuse the complete cleaned document before choosing a display window."""
+    """Fetch or reuse the complete cleaned document, falling back to an archived copy."""
     cached = await page_get(url, cache)
     if cached is not None:
         return {**cached, "cached": True}
 
-    file_type = "unknown"
-    content_type = None
     extracted = await wikimedia.extract_document(url)
     if extracted is None:
-        try:
-            file_type, content_type = await _detect_file_type(url)
-            if file_type == "html":
-                extracted = await _extract_web_document(url)
-            elif file_type == "pdf":
-                extracted = await extract_pdf_document(url, content_type)
-            elif file_type in _LOCAL_EXTRACT_TYPES:
-                extracted = await _extract_text_document(url, file_type)
-            else:
-                extracted = _unsupported_file_document(url, file_type, content_type)
-        except Exception as exc:
-            extracted = {
-                "status": "error",
-                "url": url,
-                "content_type": content_type,
-                "file_type": file_type,
-                "title": None,
-                "content": "",
-                "total_chars": 0,
-                "metadata": {},
-                "error": str(exc),
-            }
+        extracted, archivable = await _extract(url)
+        if extracted["status"] == "error" and archivable:
+            live_error = extracted.get("error") or (extracted.get("metadata") or {}).get("diagnostic")
+            if archived := await fetch_archived_document(url, live_error=live_error):
+                return archived
 
     if extracted["status"] == "ok":
         # Cache successful local extracts so repeated calls do not

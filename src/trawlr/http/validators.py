@@ -90,6 +90,10 @@ class UnsafeTargetError(ValueError):
     """URL points at, or could not be proven to avoid, non-public address space."""
 
 
+class UnresolvableHostError(UnsafeTargetError):
+    """The host has no usable DNS answer, so it cannot be proven public."""
+
+
 def _unsafe(url: str) -> UnsafeTargetError:
     return UnsafeTargetError(f"URL resolves to a private or reserved target: {url!r}")
 
@@ -136,14 +140,14 @@ async def ensure_public_url(url: str) -> str:
     try:
         records = await _getaddrinfo(host)
     except OSError as exc:
-        raise UnsafeTargetError(f"could not resolve host for URL {url!r}: {exc}") from exc
+        raise UnresolvableHostError(f"could not resolve host for URL {url!r}: {exc}") from exc
     addresses = [
         ipaddress.ip_address(sockaddr[0])
         for family, _, _, _, sockaddr in records
         if family in {socket.AF_INET, socket.AF_INET6}
     ]
     if not addresses:
-        raise UnsafeTargetError(f"could not resolve host for URL {url!r}")
+        raise UnresolvableHostError(f"could not resolve host for URL {url!r}")
     if any(is_blocked_ip(address) for address in addresses):
         raise _unsafe(url)
     return str(next((address for address in addresses if address.version == 4), addresses[0]))

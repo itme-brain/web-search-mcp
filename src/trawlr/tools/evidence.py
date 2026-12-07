@@ -31,9 +31,17 @@ async def read_url_impl(url: str, *, chunk_start: int | None = None) -> dict:
     """Open a URL and return the first window of its cached document snapshot."""
     if chunk_start is not None and chunk_start < 0:
         raise ValueError("chunk_start must be non-negative")
-    url = (await validators.validate_public_urls([url], maximum=1))[0]
+    url = validators.validate_urls([url], maximum=1)[0]
     started = time.monotonic()
-    document = await documents.fetch_document(url, cache.page_cache)
+    try:
+        await validators.ensure_public_url(url)
+    except validators.UnresolvableHostError as exc:
+        # A host with no DNS answer is often a dead site; the archive may still have it.
+        document = await documents.fetch_archived_document(url, live_error=str(exc))
+        if document is None:
+            raise
+    else:
+        document = await documents.fetch_document(url, cache.page_cache)
     if document["status"] == "ok":
         content = document["content"]
         chunks = text_utils.chunk_text(content)

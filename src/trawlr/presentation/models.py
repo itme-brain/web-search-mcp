@@ -52,6 +52,9 @@ class DocumentMetadataModel(StrictModel):
     http_status: int | None = None
     retry_after_seconds: float | None = None
     error: str | None = None
+    archived_at: str | None = None
+    archive_url: str | None = None
+    live_error: str | None = None
 
 
 class SearchPassageModel(StrictModel):

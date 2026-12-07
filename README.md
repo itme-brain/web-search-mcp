@@ -86,7 +86,9 @@ Add this to your Pi MCP server config:
 
 Search accepts optional date and domain filters. Reads return up to three
 chunks. Follow the continuation's document reference and `chunk_start` to
-read more.
+read more. When a page is blocked, broken, or its domain is gone, `read`
+returns the Internet Archive's latest capture instead, labelled with its
+capture date.
 
 ## Config example
 

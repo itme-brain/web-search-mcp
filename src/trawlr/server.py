@@ -287,6 +287,13 @@ async def read(
         response = await read_evidence_impl(target, chunk_start=chunk_start)
     title = response.get("title") or response["url"]
     text = f"[{title}]({response['url']})"
+    metadata = response.get("metadata") or {}
+    if metadata.get("archived_at"):
+        reason = f" because the live page failed ({metadata['live_error']})" if metadata.get("live_error") else ""
+        text += (
+            f"\n\nArchived copy captured {metadata['archived_at'][:10]} by the Internet Archive{reason}: "
+            f"{metadata.get('archive_url')}. It may be out of date."
+        )
     if response["status"] == "ok":
         text += f"\n\n{response['content']}"
     else:

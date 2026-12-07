@@ -100,6 +100,16 @@ retain provider snippets. The response shows up to ten distinct sources, with
 one short passage per leading result and brief snippets further down. Structured
 `scrape_top` counts attempted pages. The shared page cache also serves `read`.
 
+When `read` cannot get a page (an access challenge, an HTTP error, a timeout, or a
+host with no DNS answer), it asks the Internet Archive for the latest successful
+capture and extracts that instead. The response says it is an archived copy and
+includes the capture date, the archive link, and the live error in metadata
+(`source`, `archived_at`, `archive_url`, `live_error`). Archived copies are never
+written to the shared page cache, so searches and later reads still try the live
+page first. There is no fallback when the live attempt was refused for safety (a
+target or redirect in private address space) or exceeded the size limits.
+[Wayback availability API](https://archive.org/help/wayback_api.php)
+
 Put dates in the `query` argument. `Today`, `yesterday`, `this week`, `last week`,
 and the equivalent month and year phrases select calendar periods in
 `SEARCH_TIMEZONE`. Weeks start on Monday. `Past week` and `last 7 days` select
