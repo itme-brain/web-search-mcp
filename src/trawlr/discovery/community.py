@@ -1,6 +1,15 @@
 """Community discussion indexes."""
 
+import re
+
 from trawlr.discovery.provider import Provider
+
+# Words that route a query here but rarely appear in story titles; Algolia
+# requires every query word to match, so sending them returns nothing.
+_CUE_WORDS = frozenset({
+    "hn", "hackernews", "ycombinator", "hacker", "news", "discussion", "discussions",
+    "thread", "threads", "comments", "on", "about",
+})
 
 
 class HackerNews(Provider):
@@ -27,8 +36,9 @@ class HackerNews(Provider):
             numeric.append(f"created_at_i>={int(request.cutoff.timestamp())}")
         if request.window_end:
             numeric.append(f"created_at_i<{int(request.window_end.timestamp())}")
+        topic = " ".join(word for word in re.findall(r"\S+", request.query) if word.lower() not in _CUE_WORDS)
         data = await self.fetch(client, "https://hn.algolia.com/api/v1/search", {
-            "query": request.query[:512], "tags": "story", "hitsPerPage": request.limit,
+            "query": (topic or request.query)[:512], "tags": "story", "hitsPerPage": request.limit,
             "numericFilters": ",".join(numeric),
         })
         results = []

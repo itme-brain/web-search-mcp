@@ -75,3 +75,10 @@ async def test_programming_queries_keep_direct_answers_ahead_of_hacker_news():
     names = [p.name for p in federation._routes(SearchRequest("rust async runtime", 5), categories, include=[], exclude=[])]
     assert names.index("github") < names.index("hackernews")
     assert names.index("stackexchange") < names.index("hackernews")
+
+
+async def test_routing_cue_words_are_not_sent_to_algolia():
+    _, request = await _search(SearchRequest("hn discussion about rust async runtime", 5))
+    assert request.url.params["query"] == "rust async runtime"
+    _, request = await _search(SearchRequest("hacker news", 5))
+    assert request.url.params["query"] == "hacker news"  # nothing left: send the query as given
