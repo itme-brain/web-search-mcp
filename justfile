@@ -39,14 +39,6 @@ setup:
 up: setup
     {{ compose }} up -d --build
 
-# Start a candidate MCP beside production on port 18002 with isolated Valkey DBs.
-canary-up: setup
-    {{ compose }} --profile canary up -d --build trawlr-canary
-
-# Stop the canary without changing production services or shared volumes.
-canary-stop:
-    {{ compose }} --profile canary stop trawlr-canary
-
 # Stop and remove containers, keep volumes.
 down:
     {{ compose }} down
@@ -80,10 +72,6 @@ restart:
 health:
     @curl -fsS "http://localhost:${MCP_HOST_PORT:-8002}/ready" && echo
 
-# Check the candidate MCP's readiness endpoint.
-canary-health:
-    @curl -fsS "http://localhost:${MCP_CANARY_HOST_PORT:-18002}/ready" && echo
-
 # Run the Python test suite through the uv-managed virtualenv.
 test: setup-python
     .venv/bin/pytest -q
@@ -91,11 +79,6 @@ test: setup-python
 # Run one test module or node id, e.g. `just test-target tests/test_tools.py`.
 test-target target: setup-python
     .venv/bin/pytest -q "{{ target }}"
-
-# Let an OpenAI-compatible production model discover and call the canary MCP.
-# Configure AGENT_LLM_BASE_URL, AGENT_LLM_MODEL, and optionally AGENT_LLM_API_KEY.
-canary-agent-smoke *args: setup-python
-    PYTHONPATH=src .venv/bin/python scripts/llama_mcp_smoke.py --mcp-url "http://localhost:${MCP_CANARY_HOST_PORT:-18002}/mcp" {{ args }}
 
 # Run the benchmark query set and write a JSONL run under eval/runs/.
 eval *args: setup-python

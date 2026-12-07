@@ -62,25 +62,6 @@ services:
       valkey:
         condition: service_healthy
 
-  trawlr-canary:
-    build: .
-    container_name: trawlr-canary
-    profiles: ["canary"]
-    restart: unless-stopped
-    ports:
-      - "${MCP_CANARY_HOST_PORT:-18002}:8000"
-    environment:
-      <<: *mcp-environment
-      VALKEY_URL: redis://valkey:6379/2
-    healthcheck:
-      <<: *healthcheck-defaults
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/ready', timeout=3).read()"]
-    depends_on:
-      crawl4ai:
-        condition: service_healthy
-      valkey:
-        condition: service_healthy
-
   searxng:
     image: ${SEARXNG_IMAGE:-docker.io/searxng/searxng:2026.8.5-1689cb1b5}
     container_name: searxng

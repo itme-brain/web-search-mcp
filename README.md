@@ -164,32 +164,6 @@ nix develop --command just test
 nix develop --command just smoke --url http://localhost:8002/mcp
 ```
 
-### Production canary
-
-The `canary` Compose profile runs the candidate MCP on port `18002` beside the
-production service. It shares Crawl4AI and any configured SearXNG fallback. It
-uses Valkey database 2 for isolated retrieval caches and evidence.
-
-```sh
-nix develop --command just canary-up
-nix develop --command just canary-health
-```
-
-To verify the complete agent loop, configure an OpenAI-compatible inference
-endpoint and model in `.env`:
-
-```dotenv
-AGENT_LLM_BASE_URL=http://localhost:8000/v1
-AGENT_LLM_MODEL=your-production-model-alias
-AGENT_LLM_API_KEY=
-```
-
-Then run `nix develop --command just canary-agent-smoke`. The bounded smoke
-offers `search`, `map`, and `read`, executes requested MCP
-calls, and requires the model to return a final answer. It reports tool names
-and answer size, not model reasoning or retrieved content. Stop only the canary
-with `nix develop --command just canary-stop`.
-
 ## Layout
 
 ```
