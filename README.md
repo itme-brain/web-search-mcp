@@ -128,6 +128,7 @@ discovery when the first group underfills.
 | General knowledge | Wikipedia and Wikidata |
 | Programming | Published references for Python, React, Rust, MDN, Java, Nix, Nixpkgs, Perl, and C/C++ (cppreference), plus GitHub, Stack Overflow, and Hacker News |
 | Discussion | Hacker News stories with active discussion (ask for `hn` or scope to `news.ycombinator.com`) |
+| Security | OSV.dev advisories by ID (CVE, GHSA, PYSEC, ...) or for a package and version, e.g. `is jinja2 2.4.1 vulnerable` |
 | Packages | PyPI exact package lookup, npm, crates.io |
 | AI and ML | Hugging Face model metadata, arXiv, Crossref, GitHub |
 | Science | arXiv, PubMed, Crossref |

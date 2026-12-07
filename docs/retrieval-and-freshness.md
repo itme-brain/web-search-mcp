@@ -74,6 +74,14 @@ and pipeline when adding sources.
   discovery source. An underfilled response with provider or page-fetch
   failures is marked degraded. Confirmed partial coverage is still returned.
 
+OSV.dev answers security questions without a key. An advisory ID (CVE, GHSA,
+PYSEC, RUSTSEC, GO, and similar) is looked up directly. A security question that
+names one package, optionally with a version and an ecosystem cue (`pip`, `npm`,
+`cargo`, `golang`, `maven`, `nuget`, `gem`, `composer`) or an ecosystem-shaped
+name (a Go module path, Maven `group:artifact`, or a scoped npm package), lists
+the advisories affecting it, most severe first, with fixed versions. Without an
+ecosystem cue one batched request checks every major ecosystem. A version with no
+advisories in a named ecosystem returns an explicit "no known advisories" result.
 PyPI is an exact-name lookup using the public project JSON endpoint. GDELT
 searches its recent news index and reports article links. Its index timestamp
 cannot establish a publication date. GitHub searches repositories, or issues
@@ -93,6 +101,7 @@ network. [PyPI JSON API](https://docs.pypi.org/api/json/)
 [Stack Exchange advanced search](https://api.stackexchange.com/docs/advanced-search)
 [Hugging Face Hub endpoints](https://huggingface.co/docs/hub/api)
 [Hacker News search API](https://hn.algolia.com/api)
+[OSV API](https://google.github.io/osv.dev/api/)
 [GitHub search rate limits](https://docs.github.com/en/rest/search/search#rate-limit)
 
 ## Fetching and freshness

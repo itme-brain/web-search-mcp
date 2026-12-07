@@ -222,13 +222,16 @@ class Provider:
     async def fetch(
         self, client: httpx.AsyncClient, url: str, params: dict | None = None, *,
         response_type: str = "json", headers: dict | None = None, allow_missing: bool = False,
+        json_body: dict | None = None,
     ):
+        """GET `url` (or POST `json_body` to it) and parse a bounded response."""
         request_headers = {
             "User-Agent": identifying_user_agent(),
             "Accept": "application/json" if response_type == "json" else "application/xml, text/xml, */*;q=0.1",
             **(headers or {}),
         }
-        async with client.stream("GET", url, params=params, headers=request_headers) as response:
+        method = "GET" if json_body is None else "POST"
+        async with client.stream(method, url, params=params, headers=request_headers, json=json_body) as response:
             if allow_missing and response.status_code == 404:
                 return None
             response.raise_for_status()

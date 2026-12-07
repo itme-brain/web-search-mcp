@@ -5,7 +5,7 @@ from typing import Literal
 
 Category = Literal[
     "general", "programming", "packages", "ai", "science", "news",
-    "economics", "government", "finance", "geography", "discussion",
+    "economics", "government", "finance", "geography", "discussion", "security",
 ]
 
 _CATEGORY_TERMS: dict[Category, set[str]] = {
@@ -18,7 +18,17 @@ _CATEGORY_TERMS: dict[Category, set[str]] = {
     "geography": {"geography", "geographic", "geospatial", "coordinates", "wikidata"},
     "programming": {"github", "stackoverflow", "python", "javascript", "rust", "typescript", "kubernetes"},
     "discussion": {"hn", "hackernews", "ycombinator"},
+    "security": {
+        "cve", "cves", "vulnerable", "vulnerability", "vulnerabilities", "advisory", "advisories",
+        "exploit", "exploits", "osv", "ghsa", "security",
+    },
 }
+SECURITY_TERMS = frozenset(_CATEGORY_TERMS["security"])
+ADVISORY_ID = re.compile(
+    r"\b(?:CVE-\d{4}-\d{4,}|GHSA(?:-[23456789cfghjmpqrvwx]{4}){3}"
+    r"|(?:PYSEC|RUSTSEC|GO|GSD|OSV|MAL|RSEC|DSA|USN)-\d{4}-\d+)\b",
+    re.IGNORECASE,
+)
 _INTENT_CATEGORIES: dict[str, Category] = {
     "technical_documentation": "programming",
     "academic_research": "science",
@@ -82,6 +92,8 @@ def provider_categories(query: str, intent: str) -> tuple[Category, ...]:
     categories = [category for category, keywords in _CATEGORY_TERMS.items() if keywords & terms]
     if looks_like_error_report(query) and "programming" not in categories:
         categories.insert(0, "programming")
+    if ADVISORY_ID.search(query) and "security" not in categories:
+        categories.insert(0, "security")
     if intent_category := _INTENT_CATEGORIES.get(intent):
         if intent_category not in categories:
             categories.append(intent_category)
